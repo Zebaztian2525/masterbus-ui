@@ -62,13 +62,17 @@ The script copies `masterbus_ui.py`, `MasterbusUIMeter.control.js` and the icons
 | Generic MIDI Keyboard | Virtual Raw MIDI/1 | Into Bitwig | Receives the buttons and the MATCH LEVEL knob. All your mappings belong to this controller. |
 | Masterbus UI Meter | Virtual Raw MIDI/3 | Out of Bitwig | Sends the master track level back to the VU and peak meters. |
 
-Without the first, Masterbus UI controls nothing. Without the second, everything works except the meters.
+The Generic MIDI Keyboard is required: without it, Masterbus UI controls nothing. Without the Masterbus UI Meter, everything works except the meters.
 
-### 1. The control connection
+### 1. The control connection (required)
+
+Masterbus UI can only control Bitwig through a **Generic MIDI Keyboard** controller on **Virtual Raw MIDI/1**. Bitwig does not have one until you add it, so without this step the window does nothing in Bitwig.
 
 Masterbus UI connects itself to the first *Virtual Raw MIDI* device when it starts.
 
-In Bitwig: **Settings → Controllers → Add Controller → Generic → Generic MIDI Keyboard**, and choose **Virtual Raw MIDI/1** as MIDI input. If you already use Triband UI, you have this controller already: both programs share it. Masterbus UI sends on MIDI channel 4, which Triband UI does not use.
+In Bitwig: **Settings → Controllers → Add Controller → Generic → Generic MIDI Keyboard**, and choose **Virtual Raw MIDI/1** as MIDI input.
+
+If you already use Triband UI, you have added this controller already, and the two programs share it. Do not add a second one. Masterbus UI sends on MIDI channel 4, which Triband UI does not use.
 
 ### 2. The meters (optional)
 
