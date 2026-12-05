@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Masterbus UI
+Comment=Master chain on/off control surface for Bitwig Studio
+Exec=masterbus-ui
+Icon=masterbus-ui
+Terminal=false
+Categories=AudioVideo;Audio;Midi;

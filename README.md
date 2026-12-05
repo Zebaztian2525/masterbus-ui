@@ -1,0 +1,184 @@
+# Masterbus UI for Bitwig
+
+A hardware-style control surface for Linux that switches the devices on Bitwig Studio's master track on and off. Twelve lit buttons, one per device, with a separate setup for writing (**COMPOSE**) and for finishing (**MASTER**), a **MATCH** button that lowers the monitor level so you can compare the two at the same loudness, presets, VU meters and a digital peak meter.
+
+Masterbus UI makes no sound itself. It is a PyQt5 window that sends MIDI to Bitwig, and all audio processing happens in the devices on your master track. It is a sibling of [Triband UI](https://github.com/Zebaztian2525/triband-ui), but works on its own: you do not need Triband UI to use it.
+
+![Masterbus UI](docs/masterbus-ui.png)
+
+## Features
+
+- **CHAIN:** 12 slots, one per device on the master track. Click to switch a device on or off; a lit button means the device is on.
+- **COMPOSE / MASTER:** each mode remembers which slots are on. Switching mode sends all slots, so the whole chain changes at once.
+- **MATCH:** switches a Tool in Bitwig's Control Room on, only in MASTER mode, and **MATCH LEVEL** sets its gain from -36 dB to 0 dB. Use it to bring the mastered sound down to the level of the unmastered one and compare fairly.
+- **EDIT:** name the slots after your devices. Empty slots show "—" and are locked.
+- **PEAK:** digital peak meter in dBFS for left and right, with a two-second peak hold.
+- VU meters driven by Bitwig's master track level
+- Presets: open, save and save as, and settings are remembered between sessions
+
+## Requirements
+
+- Linux with ALSA (tested on Deepin 25, Debian based)
+- Bitwig Studio (controller API 17 or later)
+- Python 3, PyQt5, mido, python-rtmidi, alsa-utils
+
+## Installation
+
+### Debian package
+
+```bash
+sudo dpkg -i masterbus-ui_1.0.0_all.deb
+sudo apt install -f
+```
+
+The package installs the program, a menu entry, an icon, the Bitwig meter script in `/usr/share/masterbus-ui/bitwig/`, and two small configuration files that load the virtual MIDI module at boot with a single device (`midi_devs=1`, the same setting as Triband UI, so the two packages agree). Load it once now so you don't have to reboot:
+
+```bash
+sudo modprobe snd-virmidi midi_devs=1
+```
+
+Start **Masterbus UI** from the application menu or with `masterbus-ui` in a terminal.
+
+### From source
+
+```bash
+sudo apt install python3-pyqt5 python3-mido python3-rtmidi alsa-utils
+sudo modprobe snd-virmidi midi_devs=1
+python3 masterbus_ui.py
+```
+
+### Building the package
+
+```bash
+./build-deb.sh
+```
+
+The script copies `masterbus_ui.py`, `MasterbusUIMeter.control.js` and the icons into `masterbus-ui-deb/`, sets the file permissions and builds `masterbus-ui_<version>_all.deb` in the repository root. The version is read from `masterbus-ui-deb/DEBIAN/control`. Edit the program files in the repository root only; the copies in `masterbus-ui-deb/` are overwritten on every build. The icons are drawn by `make-icon.py`.
+
+## Setting up Bitwig
+
+| Bitwig controller | Port | Direction | What it does |
+|---|---|---|---|
+| Generic MIDI Keyboard | Virtual Raw MIDI/1 | Into Bitwig | Receives the buttons and the MATCH LEVEL knob. All your mappings belong to this controller. |
+| Masterbus UI Meter | Virtual Raw MIDI/3 | Out of Bitwig | Sends the master track level back to the VU and peak meters. |
+
+Without the first, Masterbus UI controls nothing. Without the second, everything works except the meters.
+
+### 1. The control connection
+
+Masterbus UI connects itself to the first *Virtual Raw MIDI* device when it starts.
+
+In Bitwig: **Settings → Controllers → Add Controller → Generic → Generic MIDI Keyboard**, and choose **Virtual Raw MIDI/1** as MIDI input. If you already use Triband UI, you have this controller already: both programs share it. Masterbus UI sends on MIDI channel 4, which Triband UI does not use.
+
+### 2. The meters (optional)
+
+Copy the meter script into your Bitwig scripts folder:
+
+```bash
+mkdir -p "$HOME/Bitwig Studio/Controller Scripts/MasterbusUI"
+cp /usr/share/masterbus-ui/bitwig/MasterbusUIMeter.control.js "$HOME/Bitwig Studio/Controller Scripts/MasterbusUI/"
+```
+
+Restart Bitwig, then **Add Controller → Masterbus UI → Masterbus UI Meter**, and choose **Virtual Raw MIDI/3** as MIDI *output*. Virtual Raw MIDI/2 is used by the Triband UI Meter. The meters show the master track's final level, after everything on the master bus.
+
+### 3. The MATCH Tool in the Control Room
+
+MATCH needs a **Tool** device in Bitwig's **Control Room**, not on the master track. The Control Room only affects what you hear, so the Tool is never part of an export or a bounce.
+
+1. Add a **Tool** device in the Control Room.
+2. Select **MASTER** in Masterbus UI and switch **MATCH** on.
+3. Right-click the Tool's on/off button, choose **Map to Controller**, and click **MATCH** twice (off and on again), so Bitwig hears CC 40.
+4. Right-click the Tool's **Gain**, choose **Map to Controller**, and turn **MATCH LEVEL**.
+
+Keep the Gain mapping at its full range. Masterbus UI expects CC 0–127 to cover the Tool's whole range, -36 dB to +36 dB, and only uses CC 0–64 (-36 dB to 0 dB). With a narrower mapping range, the dB value under the knob no longer matches the Tool.
+
+The Tool is on only when MATCH is on **and** the mode is MASTER. In COMPOSE it is always off, so switching between COMPOSE and MASTER with MATCH on compares the two chains at matched loudness.
+
+### 4. Mapping the slots
+
+1. Click **EDIT**, click a slot, type the name of the device, and press **RENAME** (or Enter). Click **EDIT** again when all slots are named. Empty slots are locked and send nothing, so a slot must have a name before it can be mapped.
+2. Right-click the on/off button of a device on the master track, choose **Map to Controller**, then click the matching slot in Masterbus UI.
+3. Repeat for each device. Press **F5** afterwards so Bitwig and the window agree.
+
+**CLEAR** switches the device off one last time before it empties the slot, so a device you remove from the window is never left on in Bitwig.
+
+### 5. Mappings live in the project
+
+Bitwig stores controller mappings in the **project**, not in presets. Masterbus UI's presets only hold the slot names, which slots are on in each mode, MATCH and MATCH LEVEL; they do not hold any mappings. Opening a preset in Masterbus UI never maps anything in Bitwig, and a new Bitwig project needs its own mappings.
+
+A good habit is to keep one small template project that holds your mapped master chain, and start new projects from it.
+
+## Using Masterbus UI
+
+![EDIT mode with a slot selected](docs/masterbus-ui-edit.png)
+
+| Action | How |
+|---|---|
+| Switch a device on or off | Click its slot |
+| Switch between COMPOSE and MASTER | Click **COMPOSE** or **MASTER** |
+| Switch the MATCH Tool on or off | Click **MATCH** |
+| Turn MATCH LEVEL | Drag up/down, or use the mouse wheel (about 1.1 dB per notch) |
+| Fine-tune MATCH LEVEL | Hold **Ctrl** while dragging or turning the wheel (0.5625 dB per notch) |
+| Reset MATCH LEVEL to 0 dB | Right-click the knob |
+| Name or empty a slot | **EDIT**, click the slot, then **RENAME** or **CLEAR** |
+| Reset the peak hold | Click the PEAK display |
+| Send all values to Bitwig | **F5** |
+| Save | **SAVE** or Ctrl+S |
+| Save as | **SAVE AS** or Ctrl+Shift+S |
+| Open preset | **OPEN** or Ctrl+O |
+
+Opening a preset only changes the window. Nothing is sent to Bitwig until you press **F5**, so opening a file never changes a project by accident.
+
+The exceptions are program start and switching mode: when Masterbus UI starts, it sends the last used preset, and switching between COMPOSE and MASTER sends all slots.
+
+Settings and presets are stored in `~/.config/masterbus-ui/`.
+
+## MIDI implementation
+
+**From Masterbus UI to Bitwig** (port *Masterbus UI*, MIDI channel 4):
+
+| Control | CC | Values |
+|---|---|---|
+| Slot 1–12 | 20–31 | 127 = on, 0 = off |
+| MATCH Tool on/off | 40 | 127 = on (MATCH on and mode MASTER), 0 = off |
+| MATCH LEVEL (Tool Gain) | 41 | 0–64, dB = CC × 72 / 128 − 36 (0 = −36 dB, 64 = 0 dB) |
+
+Empty slots send nothing.
+
+**From Bitwig to Masterbus UI** (Masterbus UI Meter script, MIDI channel 15):
+
+| Value | CC | Values |
+|---|---|---|
+| VU left / right | 1 / 2 | 0–127 |
+| Peak left / right | 3 / 4 | 0–127, dBFS = 60 × log10(value / 127), 127 = 0 dBFS |
+
+Both scales were checked in Bitwig: the Tool's Gain against what the Tool shows, and the peak values against Bitwig's K-20 meter with a steady tone.
+
+## Troubleshooting
+
+**Nothing responds at all.**
+Check that Masterbus UI printed `Connected ... to ...` in the terminal, that the Generic MIDI Keyboard controller uses Virtual Raw MIDI/1, and that the project's audio engine is active.
+
+**A slot does not respond.**
+Check that it has a name (empty slots are locked) and that the device's on/off button is mapped in this project.
+
+**The meters don't move.**
+Check that the *Masterbus UI Meter* controller is added in Bitwig with Virtual Raw MIDI/3 as output, and that Masterbus UI printed `Meter: connected ...`.
+
+**Watching the MIDI.**
+`aseqdump -p "Masterbus UI"` shows everything the window sends. aseqdump counts channels from 0, so channel 4 shows as `3`.
+
+## Known limitations
+
+- **One-way control.** Masterbus UI cannot read values back from Bitwig. Whatever you change directly in Bitwig is overwritten the next time you press F5, switch mode or click that slot.
+- MATCH LEVEL moves in steps of 0.5625 dB, the resolution of one MIDI CC over the Tool's range.
+- The meters show the master track level.
+- Linux only.
+
+## Disclaimer
+
+Bitwig and Bitwig Studio are trademarks of Bitwig GmbH. This project is not affiliated with or endorsed by Bitwig GmbH.
+
+## License
+
+MIT. See [LICENSE](LICENSE).

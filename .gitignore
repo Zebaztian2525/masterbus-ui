@@ -10,3 +10,4 @@ __pycache__/
 # Copied into the package by build-deb.sh; the originals are in the repository root
 masterbus-ui-deb/usr/share/masterbus-ui/masterbus_ui.py
 masterbus-ui-deb/usr/share/masterbus-ui/bitwig/MasterbusUIMeter.control.js
+masterbus-ui-deb/usr/share/icons/
