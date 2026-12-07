@@ -1,36 +1,116 @@
 loadAPI(17);
 host.setShouldFailOnDeprecatedUse(false);
-host.defineController("Masterbus UI", "Masterbus UI Meter", "1.0.0", "e68abf98-cc22-45fb-9994-ef89677ab0cd", "Jan Ekbom");
-host.defineMidiPorts(0, 1);
+host.defineController("Masterbus UI", "Masterbus UI Meter", "1.1.0", "e68abf98-cc22-45fb-9994-ef89677ab0cd", "Jan Ekbom");
+host.defineMidiPorts(1, 1);  // Virtual Raw MIDI/3 both in and out
 
-// Sends the master track level to Masterbus UI on MIDI channel 15:
+// METERS. Sends the master track level to Masterbus UI on MIDI channel 15:
 //   CC 1 = left VU,   CC 2 = right VU   (addVuMeterObserver, peak = false)
 //   CC 3 = left peak, CC 4 = right peak (addVuMeterObserver, peak = true)
 // Values are 0-127. Peak in dBFS = 60 * log10(value / 127), checked against
 // Bitwig's K-20 meter; Masterbus UI does the conversion.
+//
+// GROUPS. Solo and mute for the group tracks at the top level of the project,
+// in the order they appear, at most 8. Found by the script, so nothing needs
+// mapping and group names do not matter.
+//   In, channel 4 (from Masterbus UI):
+//     CC 50-57 = toggle solo of group 1-8 (any value)
+//     CC 60-67 = toggle mute of group 1-8 (any value)
+//     CC 49    = send the whole group state again (Masterbus UI sends it at
+//                start and on F5, so the lamps are right from the beginning)
+//   Out, channel 15 (to Masterbus UI), sent whenever something changes in
+//   Bitwig, also when solo or mute is clicked in Bitwig itself:
+//     CC 50-57 = solo of group 1-8,  127 = on, 0 = off
+//     CC 60-67 = mute of group 1-8,  127 = on, 0 = off
+//     CC 70-77 = group 1-8 exists,   127 = yes, 0 = no
+// No clashes: channel 4 already uses CC 20-31, 40 and 41; channel 15 uses CC 1-4.
+
+var IN_CHANNEL = 3;        // MIDI channel 4
+var OUT_STATUS = 0xBE;     // control change, MIDI channel 15
+var MAX_GROUPS = 8;
+var TOP_TRACKS = 64;       // top-level tracks looked through to find the groups
+var CC_SOLO = 50, CC_MUTE = 60, CC_EXISTS = 70, CC_REQUEST = 49;
 
 var out;
-var last = {};
+var last = {};             // last value sent per CC (meters and groups)
+var tracks;
 
 function init() {
     out = host.getMidiOutPort(0);
+    host.getMidiInPort(0).setMidiCallback(onMidi);
+
     var master = host.createMasterTrack(0);
     for (var c = 0; c < 2; c++) {
-        observe(master, c, false, 1 + c);
-        observe(master, c, true, 3 + c);
+        observeMeter(master, c, false, 1 + c);
+        observeMeter(master, c, true, 3 + c);
     }
-    println("Masterbus UI Meter: sending master track level on channel 15");
+
+    // The tracks directly under the project root (not inside groups), without
+    // effect tracks. Groups are picked out of these in flush().
+    tracks = host.getProject().getRootTrackGroup().createMainTrackBank(TOP_TRACKS, 0, 0, false);
+    for (var i = 0; i < TOP_TRACKS; i++) {
+        var t = tracks.getItemAt(i);
+        t.exists().markInterested();
+        t.isGroup().markInterested();
+        t.solo().markInterested();
+        t.mute().markInterested();
+    }
+    println("Masterbus UI Meter 1.1.0: meters and groups ready");
 }
 
-function observe(track, channel, peak, cc) {
+function observeMeter(track, channel, peak, cc) {
     track.addVuMeterObserver(128, channel, peak, function (v) {
-        v = Math.max(0, Math.min(127, v));
-        if (v !== last[cc]) {
-            last[cc] = v;
-            out.sendMidi(0xBE, cc, v);  // 0xBE = control change, channel 15
-        }
+        send(cc, Math.max(0, Math.min(127, v)));
     });
 }
 
-function flush() {}
+function send(cc, v) {
+    if (v !== last[cc]) {
+        last[cc] = v;
+        out.sendMidi(OUT_STATUS, cc, v);
+    }
+}
+
+// The top-level group tracks, in project order, at most MAX_GROUPS
+function groups() {
+    var list = [];
+    for (var i = 0; i < TOP_TRACKS && list.length < MAX_GROUPS; i++) {
+        var t = tracks.getItemAt(i);
+        if (t.exists().get() && t.isGroup().get()) list.push(t);
+    }
+    return list;
+}
+
+function onMidi(status, d1, d2) {
+    if ((status & 0xF0) !== 0xB0 || (status & 0x0F) !== IN_CHANNEL) return;
+    if (d1 === CC_REQUEST) {
+        for (var n = 0; n < MAX_GROUPS; n++) {
+            delete last[CC_SOLO + n];
+            delete last[CC_MUTE + n];
+            delete last[CC_EXISTS + n];
+        }
+        return;  // flush() sends everything again
+    }
+    var g = groups();
+    if (d1 >= CC_SOLO && d1 < CC_SOLO + MAX_GROUPS) {
+        var s = g[d1 - CC_SOLO];
+        // Plain toggle: other soloed groups stay soloed. (toggleUsingPreferences,
+        // which follows Bitwig's exclusive-solo setting, needs API 18 or later.)
+        if (s) s.solo().toggle();
+    } else if (d1 >= CC_MUTE && d1 < CC_MUTE + MAX_GROUPS) {
+        var m = g[d1 - CC_MUTE];
+        if (m) m.mute().toggle();
+    }
+}
+
+// Called by Bitwig after anything has changed: send what differs
+function flush() {
+    var g = groups();
+    for (var n = 0; n < MAX_GROUPS; n++) {
+        var t = g[n];
+        send(CC_EXISTS + n, t ? 127 : 0);
+        send(CC_SOLO + n, t && t.solo().get() ? 127 : 0);
+        send(CC_MUTE + n, t && t.mute().get() ? 127 : 0);
+    }
+}
+
 function exit() {}

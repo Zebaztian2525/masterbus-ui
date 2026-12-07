@@ -60,7 +60,7 @@ The script copies `masterbus_ui.py`, `MasterbusUIMeter.control.js` and the icons
 | Bitwig controller | Port | Direction | What it does |
 |---|---|---|---|
 | Generic MIDI Keyboard | Virtual Raw MIDI/1 | Into Bitwig | Receives the buttons and the MATCH LEVEL knob. All your mappings belong to this controller. |
-| Masterbus UI Meter | Virtual Raw MIDI/3 | Out of Bitwig | Sends the master track level back to the VU and peak meters. |
+| Masterbus UI Meter | Virtual Raw MIDI/3 | Into and out of Bitwig | Sends the master track level back to the VU and peak meters. Needs both input and output on /3. |
 
 The Generic MIDI Keyboard is required: without it, Masterbus UI controls nothing. Without the Masterbus UI Meter, everything works except the meters.
 
@@ -76,14 +76,16 @@ If you already use Triband UI, you have added this controller already, and the t
 
 ### 2. The meters (optional)
 
-Copy the meter script into your Bitwig scripts folder:
+Copy the meter script into the folder **MasterbusUIMeter** in your Bitwig scripts folder:
 
 ```bash
-mkdir -p "$HOME/Bitwig Studio/Controller Scripts/MasterbusUI"
-cp /usr/share/masterbus-ui/bitwig/MasterbusUIMeter.control.js "$HOME/Bitwig Studio/Controller Scripts/MasterbusUI/"
+mkdir -p "$HOME/Bitwig Studio/Controller Scripts/MasterbusUIMeter"
+cp /usr/share/masterbus-ui/bitwig/MasterbusUIMeter.control.js "$HOME/Bitwig Studio/Controller Scripts/MasterbusUIMeter/"
 ```
 
-Restart Bitwig, then **Add Controller → Masterbus UI → Masterbus UI Meter**, and choose **Virtual Raw MIDI/3** as MIDI *output*. Virtual Raw MIDI/2 is used by the Triband UI Meter. The meters show the master track's final level, after everything on the master bus.
+Restart Bitwig, then **Add Controller → Masterbus UI → Masterbus UI Meter**, and choose **Virtual Raw MIDI/3** as both MIDI *input* and MIDI *output*. The script sends to Masterbus UI and also listens to it, so it needs both. Virtual Raw MIDI/2 is used by the Triband UI Meter.
+
+If you added the controller with an earlier version of the script, which only had an output, check that the input is set to Virtual Raw MIDI/3 after copying the new script. If there is no input setting, remove the controller and add it again. The meters show the master track's final level, after everything on the master bus.
 
 ### 3. The MATCH Tool in the Control Room
 
@@ -167,7 +169,7 @@ Check that Masterbus UI printed `Connected ... to ...` in the terminal, that the
 Check that it has a name (empty slots are locked) and that the device's on/off button is mapped in this project.
 
 **The meters don't move.**
-Check that the *Masterbus UI Meter* controller is added in Bitwig with Virtual Raw MIDI/3 as output, and that Masterbus UI printed `Meter: connected ...`.
+Check that the *Masterbus UI Meter* controller is added in Bitwig with Virtual Raw MIDI/3 as both input and output, and that Masterbus UI printed `Meter: connected ...`.
 
 **Watching the MIDI.**
 `aseqdump -p "Masterbus UI"` shows everything the window sends. aseqdump counts channels from 0, so channel 4 shows as `3`.
