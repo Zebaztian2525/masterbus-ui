@@ -8,7 +8,7 @@ import time
 import mido
 from PyQt5.QtWidgets import (
     QApplication, QWidget, QVBoxLayout, QHBoxLayout, QGridLayout,
-    QLabel, QFrame, QPushButton, QLineEdit, QShortcut, QFileDialog
+    QLabel, QFrame, QPushButton, QLineEdit, QShortcut, QFileDialog, QSizePolicy
 )
 from PyQt5.QtCore import Qt, QPointF, QRectF, pyqtSignal, QTimer
 from PyQt5.QtGui import (
@@ -69,6 +69,7 @@ DEFAULT_NAMES = [
     "EQ+", "Mid-Side Split", "Sibilance", "Triband", "Sculpt", "ReelBus",
     "StereoFX", "Peak Limiter", "Tool", "", "", "",
 ]
+SPACING = 14  # between all boxes and around the edge
 MODE_COMPOSE, MODE_MASTER = 0, 1
 MODE_NAMES = ("COMPOSE", "MASTER")
 # MATCH LEVEL sets the Gain of a Tool in Bitwig's Control Room. Bitwig spreads
@@ -222,7 +223,8 @@ class GroupButton(QWidget):
         self.color = color
         self.on = False
         self.enabled = False
-        self.setFixedSize(44, 32)
+        self.setMinimumSize(44, 36)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
         self.setContextMenuPolicy(Qt.PreventContextMenu)
         self.setCursor(Qt.ArrowCursor)
 
@@ -240,7 +242,7 @@ class GroupButton(QWidget):
 
     def paintEvent(self, event):
         painter = QPainter(self)
-        painter.setFont(QFont("Arial", 9, QFont.Bold))
+        painter.setFont(QFont("Arial", 11, QFont.Bold))
         rect = QRectF(0, 0, self.width(), self.height())
         if self.enabled:
             draw_lit_button(painter, rect, self.on, self.color, self.text)
@@ -271,7 +273,7 @@ class LevelKnob(QWidget):
         self.knob_size = 96
         self._last_y = 0
         self._drag_rest = 0.0
-        self.setFixedSize(190, 196)
+        self.setFixedSize(190, 178)  # tight: the lowest scale numbers end just above the label
         self.setCursor(Qt.PointingHandCursor)
         self.setContextMenuPolicy(Qt.PreventContextMenu)
 
@@ -940,47 +942,31 @@ class MainPanel(QWidget):
     # --- layout ------------------------------------------------------------
 
     def init_ui(self):
-        main = QHBoxLayout(self)
-        main.setContentsMargins(26, 18, 26, 20)
-        main.setSpacing(30)
+        # Three rows shared by both columns, so the boxes line up:
+        #   1: GROUPS | CHAIN
+        #   2: MODE (with MATCH LEVEL) | EDIT row + METERS
+        #   3: preset bar across the whole window
+        main = QGridLayout(self)
+        main.setContentsMargins(SPACING, SPACING, SPACING, SPACING)
+        main.setHorizontalSpacing(SPACING)
+        main.setVerticalSpacing(SPACING)
 
-        # Left column: small title, GROUPS, then MODE and MATCH LEVEL
-        left = QVBoxLayout()
-        left.setSpacing(0)
-        brand = QLabel("MASTERBUS")
-        brand.setStyleSheet("color: #9CA3AF; font-family: 'Arial Black', Arial; font-size: 15px; "
-                            "font-style: italic; letter-spacing: 2px; background: transparent;")
-        left.addWidget(brand)
-        left.addSpacing(6)
-        left.addWidget(self.create_groups_box())
-        left.addStretch(1)
+        main.addWidget(self.create_groups_box(), 0, 0)
+        main.addWidget(self.create_chain_box(), 0, 1)
+        main.addWidget(self.create_mode_box(), 1, 0)
 
-        lower = QHBoxLayout()
-        lower.setSpacing(22)
-        mode_box = self.create_section_box("MODE")
-        mode_row = QHBoxLayout()
-        mode_row.setSpacing(12)
-        self.btn_compose = ModeButton("COMPOSE", "#9BE36A")
-        self.btn_master = ModeButton("MASTER", "#F5A25A")
-        self.btn_match = ModeButton("MATCH", "#7AA7F0", text_off="#7AA7F0")
-        self.btn_compose.clicked.connect(lambda: self.set_mode(MODE_COMPOSE))
-        self.btn_master.clicked.connect(lambda: self.set_mode(MODE_MASTER))
-        self.btn_match.clicked.connect(self.toggle_match)
-        for b in (self.btn_compose, self.btn_master, self.btn_match):
-            mode_row.addWidget(b)
-        mode_box.layout().addLayout(mode_row)
-        lower.addWidget(mode_box, alignment=Qt.AlignBottom)
+        right = QWidget()
+        right_col = QVBoxLayout(right)
+        right_col.setContentsMargins(0, 0, 0, 0)
+        right_col.setSpacing(SPACING)
+        right_col.addWidget(self.create_edit_bar())
+        right_col.addWidget(self.create_meters_box(), 1)
+        main.addWidget(right, 1, 1)
 
-        self.level_knob = LevelKnob("MATCH LEVEL")
-        self.level_knob.valueChanged.connect(lambda v: self.send_level())
-        lower.addWidget(self.level_knob, alignment=Qt.AlignBottom)
-        left.addLayout(lower)
-        main.addLayout(left)
+        main.addWidget(self.create_preset_bar(), 2, 0, 1, 2)
 
-        # Right column: CHAIN, VU meters, preset bar
-        right = QVBoxLayout()
-        right.setSpacing(12)
-        chain_box = self.create_section_box("CHAIN", size=13)
+    def create_chain_box(self):
+        box = self.create_section_box("CHAIN")
         grid = QGridLayout()
         grid.setHorizontalSpacing(10)
         grid.setVerticalSpacing(10)
@@ -989,24 +975,40 @@ class MainPanel(QWidget):
             slot.clicked.connect(self.on_slot_clicked)
             self.slots.append(slot)
             grid.addWidget(slot, i // 6, i % 6)
-        chain_box.layout().addLayout(grid)
-        chain_box.layout().setContentsMargins(14, 6, 14, 14)
-        right.addWidget(chain_box)
-        right.addWidget(self.create_edit_bar())
+        box.layout().addLayout(grid)
+        return box
 
-        vu_row = QHBoxLayout()
-        vu_row.setSpacing(16)
-        vu_row.addStretch()
+    def create_mode_box(self):
+        box = self.create_section_box("MODE")
+        row = QHBoxLayout()
+        row.setSpacing(12)
+        self.btn_compose = ModeButton("COMPOSE", "#9BE36A")
+        self.btn_master = ModeButton("MASTER", "#F5A25A")
+        self.btn_match = ModeButton("MATCH", "#7AA7F0", text_off="#7AA7F0")
+        self.btn_compose.clicked.connect(lambda: self.set_mode(MODE_COMPOSE))
+        self.btn_master.clicked.connect(lambda: self.set_mode(MODE_MASTER))
+        self.btn_match.clicked.connect(self.toggle_match)
+        for b in (self.btn_compose, self.btn_master, self.btn_match):
+            row.addWidget(b, alignment=Qt.AlignVCenter)
+        self.level_knob = LevelKnob("MATCH LEVEL")
+        self.level_knob.valueChanged.connect(lambda v: self.send_level())
+        row.addWidget(self.level_knob, alignment=Qt.AlignVCenter)
+        box.layout().addLayout(row, 1)
+        return box
+
+    def create_meters_box(self):
+        box = self.create_section_box("METERS")
+        row = QHBoxLayout()
+        row.setSpacing(16)
+        row.addStretch()
         self.peak_meter = PeakMeter()
-        vu_row.addWidget(self.peak_meter)
         self.vu_left = VUMeter("LEFT")
         self.vu_right = VUMeter("RIGHT")
-        vu_row.addWidget(self.vu_left)
-        vu_row.addWidget(self.vu_right)
-        right.addLayout(vu_row)
-
-        right.addWidget(self.create_preset_bar())
-        main.addLayout(right)
+        for w in (self.peak_meter, self.vu_left, self.vu_right):
+            row.addWidget(w, alignment=Qt.AlignVCenter)
+        row.addStretch()
+        box.layout().addLayout(row, 1)
+        return box
 
     BAR_STYLE = ("QFrame { border: 1px solid #6B7280; border-radius: 6px; "
                  "background-color: rgba(255, 255, 255, 0.02); }")
@@ -1059,6 +1061,11 @@ class MainPanel(QWidget):
         row = QHBoxLayout(bar)
         row.setContentsMargins(12, 6, 8, 6)
         row.setSpacing(8)
+        brand = QLabel("MASTERBUS")
+        brand.setStyleSheet("border: none; color: #9CA3AF; font-family: 'Arial Black', Arial; font-size: 13px; "
+                            "font-style: italic; letter-spacing: 2px; background: transparent;")
+        row.addWidget(brand)
+        row.addSpacing(18)
         self.file_label = QLabel("Preset: Default")
         self.file_label.setStyleSheet("border: none; color: #D1D5DB; font-size: 12px; "
                                       "font-weight: bold; background: transparent;")
@@ -1069,10 +1076,12 @@ class MainPanel(QWidget):
         return bar
 
     def create_groups_box(self):
-        box = self.create_section_box("GROUPS", size=13)
+        box = self.create_section_box("GROUPS")
         grid = QGridLayout()
         grid.setHorizontalSpacing(10)
-        grid.setVerticalSpacing(6)
+        grid.setVerticalSpacing(8)
+        grid.setRowStretch(1, 1)
+        grid.setRowStretch(2, 1)
         self.group_labels, self.solo_buttons, self.mute_buttons = [], [], []
         for i in range(NUM_GROUPS):
             lbl = QLabel(str(i + 1))
@@ -1087,12 +1096,12 @@ class MainPanel(QWidget):
             self.group_labels.append(lbl)
             self.solo_buttons.append(solo)
             self.mute_buttons.append(mute)
-        box.layout().addLayout(grid)
+        box.layout().addLayout(grid, 1)
         for i in range(NUM_GROUPS):
             self.update_group(i)
         return box
 
-    def create_section_box(self, title, size=11):
+    def create_section_box(self, title, size=13):
         box = QFrame()
         box.setStyleSheet("""
             QFrame {
@@ -1102,7 +1111,7 @@ class MainPanel(QWidget):
             }
         """)
         lay = QVBoxLayout(box)
-        lay.setContentsMargins(12, 6, 12, 12)
+        lay.setContentsMargins(14, 6, 14, 14)
         lay.setSpacing(8)
         lbl = QLabel(title)
         lbl.setAlignment(Qt.AlignCenter)

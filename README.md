@@ -1,6 +1,6 @@
 # Masterbus UI for Bitwig
 
-A hardware-style control surface for Linux that switches the devices on Bitwig Studio's master track on and off. Twelve lit buttons, one per device, with a separate setup for writing (**COMPOSE**) and for finishing (**MASTER**), a **MATCH** button that lowers the monitor level so you can compare the two at the same loudness, presets, VU meters and a digital peak meter.
+A hardware-style control surface for Linux that switches the devices on Bitwig Studio's master track on and off. Twelve lit buttons, one per device, with a separate setup for writing (**COMPOSE**) and for finishing (**MASTER**), a **MATCH** button that lowers the monitor level so you can compare the two at the same loudness, solo and mute for your group tracks, presets, VU meters and a digital peak meter.
 
 Masterbus UI makes no sound itself. It is a PyQt5 window that sends MIDI to Bitwig, and all audio processing happens in the devices on your master track. It is a sibling of [Triband UI](https://github.com/Zebaztian2525/triband-ui), but works on its own: you do not need Triband UI to use it.
 
@@ -11,6 +11,7 @@ Masterbus UI makes no sound itself. It is a PyQt5 window that sends MIDI to Bitw
 - **CHAIN:** 12 slots, one per device on the master track. Click to switch a device on or off; a lit button means the device is on.
 - **COMPOSE / MASTER:** each mode remembers which slots are on. Switching mode sends all slots, so the whole chain changes at once.
 - **MATCH:** switches a Tool in Bitwig's Control Room on, only in MASTER mode, and **MATCH LEVEL** sets its gain from -36 dB to 0 dB. Use it to bring the mastered sound down to the level of the unmastered one and compare fairly.
+- **GROUPS:** solo and mute for the first 8 group tracks at the top level of the project, in the order they appear. No mapping: the Masterbus UI Meter script finds the groups itself, whatever they are called, and the lamps show what Bitwig reports, also when you click solo or mute in Bitwig.
 - **EDIT:** name the slots after your devices. Empty slots show "—" and are locked.
 - **PEAK:** digital peak meter in dBFS for left and right, with a two-second peak hold.
 - VU meters driven by Bitwig's master track level
@@ -27,7 +28,7 @@ Masterbus UI makes no sound itself. It is a PyQt5 window that sends MIDI to Bitw
 ### Debian package
 
 ```bash
-sudo dpkg -i masterbus-ui_1.0.0_all.deb
+sudo dpkg -i masterbus-ui_1.1.0_all.deb
 sudo apt install -f
 ```
 
@@ -60,9 +61,9 @@ The script copies `masterbus_ui.py`, `MasterbusUIMeter.control.js` and the icons
 | Bitwig controller | Port | Direction | What it does |
 |---|---|---|---|
 | Generic MIDI Keyboard | Virtual Raw MIDI/1 | Into Bitwig | Receives the buttons and the MATCH LEVEL knob. All your mappings belong to this controller. |
-| Masterbus UI Meter | Virtual Raw MIDI/3 | Into and out of Bitwig | Sends the master track level back to the VU and peak meters. Needs both input and output on /3. |
+| Masterbus UI Meter | Virtual Raw MIDI/3 | Into and out of Bitwig | Sends the master track level to the VU and peak meters, and handles solo and mute for GROUPS. Needs both input and output on /3. |
 
-The Generic MIDI Keyboard is required: without it, Masterbus UI controls nothing. Without the Masterbus UI Meter, everything works except the meters.
+The Generic MIDI Keyboard is required: without it, Masterbus UI controls nothing. Without the Masterbus UI Meter, everything works except the meters and GROUPS.
 
 ### 1. The control connection (required)
 
@@ -74,9 +75,9 @@ In Bitwig: **Settings → Controllers → Add Controller → Generic → Generic
 
 If you already use Triband UI, you have added this controller already, and the two programs share it. Do not add a second one. Masterbus UI sends on MIDI channel 4, which Triband UI does not use.
 
-### 2. The meters (optional)
+### 2. The meters and GROUPS (optional)
 
-Copy the meter script into the folder **MasterbusUIMeter** in your Bitwig scripts folder:
+The Masterbus UI Meter script drives both the meters and GROUPS. Copy it into the folder **MasterbusUIMeter** in your Bitwig scripts folder:
 
 ```bash
 mkdir -p "$HOME/Bitwig Studio/Controller Scripts/MasterbusUIMeter"
@@ -127,8 +128,9 @@ A good habit is to keep one small template project that holds your mapped master
 | Fine-tune MATCH LEVEL | Hold **Ctrl** while dragging or turning the wheel (0.5625 dB per notch) |
 | Reset MATCH LEVEL to 0 dB | Right-click the knob |
 | Name or empty a slot | **EDIT**, click the slot, then **RENAME** or **CLEAR** |
+| Solo or mute a group | Click **S** or **M** under the group's number. The lamp lights when Bitwig confirms it. Grey groups do not exist in the project and are locked. |
 | Reset the peak hold | Click the PEAK display |
-| Send all values to Bitwig | **F5** |
+| Send all values to Bitwig, and fetch the group state again | **F5** |
 | Save | **SAVE** or Ctrl+S |
 | Save as | **SAVE AS** or Ctrl+Shift+S |
 | Open preset | **OPEN** or Ctrl+O |
@@ -148,8 +150,11 @@ Settings and presets are stored in `~/.config/masterbus-ui/`.
 | Slot 1–12 | 20–31 | 127 = on, 0 = off |
 | MATCH Tool on/off | 40 | 127 = on (MATCH on and mode MASTER), 0 = off |
 | MATCH LEVEL (Tool Gain) | 41 | 0–64, dB = CC × 72 / 128 − 36 (0 = −36 dB, 64 = 0 dB) |
+| Request the whole group state | 49 | any value; sent at start and on F5 |
+| Toggle solo of group 1–8 | 50–57 | any value |
+| Toggle mute of group 1–8 | 60–67 | any value |
 
-Empty slots send nothing.
+Empty slots and groups that do not exist send nothing. CC 49–67 are read by the Masterbus UI Meter script, not by the Generic MIDI Keyboard, so they need no mapping.
 
 **From Bitwig to Masterbus UI** (Masterbus UI Meter script, MIDI channel 15):
 
@@ -157,6 +162,11 @@ Empty slots send nothing.
 |---|---|---|
 | VU left / right | 1 / 2 | 0–127 |
 | Peak left / right | 3 / 4 | 0–127, dBFS = 60 × log10(value / 127), 127 = 0 dBFS |
+| Solo of group 1–8 | 50–57 | 127 = on, 0 = off |
+| Mute of group 1–8 | 60–67 | 127 = on, 0 = off |
+| Group 1–8 exists | 70–77 | 127 = yes, 0 = no |
+
+The group values are sent whenever something changes in Bitwig, and all of them again after CC 49.
 
 Both scales were checked in Bitwig: the Tool's Gain against what the Tool shows, and the peak values against Bitwig's K-20 meter with a steady tone.
 
@@ -171,6 +181,9 @@ Check that it has a name (empty slots are locked) and that the device's on/off b
 **The meters don't move.**
 Check that the *Masterbus UI Meter* controller is added in Bitwig with Virtual Raw MIDI/3 as both input and output, and that Masterbus UI printed `Meter: connected ...`.
 
+**All GROUPS stay grey.**
+Check that the *Masterbus UI Meter* controller has Virtual Raw MIDI/3 as **input** as well as output, and that the project has group tracks at the top level (groups inside other groups are not counted). Press F5 to ask for the group state again.
+
 **Watching the MIDI.**
 `aseqdump -p "Masterbus UI"` shows everything the window sends. aseqdump counts channels from 0, so channel 4 shows as `3`.
 
@@ -184,7 +197,8 @@ Note the difference between the two kinds of matching. Masterbus UI's MATCH comp
 
 ## Known limitations
 
-- **One-way control.** Masterbus UI cannot read values back from Bitwig. Whatever you change directly in Bitwig is overwritten the next time you press F5, switch mode or click that slot.
+- **One-way control for the chain and MATCH.** Masterbus UI cannot read the slots, the Tool or its gain back from Bitwig. Whatever you change directly in Bitwig is overwritten the next time you press F5, switch mode or click that slot. GROUPS is the exception: it always shows Bitwig's state.
+- GROUPS shows numbers, not the groups' names, and only the first 8 top-level groups.
 - MATCH LEVEL moves in steps of 0.5625 dB, the resolution of one MIDI CC over the Tool's range.
 - The meters show the master track level.
 - Linux only.
