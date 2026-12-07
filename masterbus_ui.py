@@ -12,7 +12,7 @@ from PyQt5.QtWidgets import (
 )
 from PyQt5.QtCore import Qt, QPointF, QRectF, pyqtSignal, QTimer
 from PyQt5.QtGui import (
-    QPainter, QColor, QPen, QBrush, QFont, QLinearGradient, QRadialGradient, QIcon, QKeySequence
+    QPainter, QColor, QPen, QBrush, QFont, QFontMetrics, QLinearGradient, QRadialGradient, QIcon, QKeySequence
 )
 
 PORT_NAME = "Masterbus UI"
@@ -60,6 +60,12 @@ GROUP_SOLO_CC = 50       # out, channel 4: toggle solo of group 1-8 (CC 50-57)
 GROUP_MUTE_CC = 60       # out, channel 4: toggle mute of group 1-8 (CC 60-67)
 GROUP_EXISTS_CC = 70     # in, channel 15: group 1-8 exists (CC 70-77);
                          # solo and mute come back on CC 50-57 and 60-67
+# Group names come from the script as SysEx: F0 7D 4D 42 01 <group 0-7> <name> F7
+# (mido gives the data without F0 and F7). Each character is two 7-bit bytes,
+# high and low 7 bits of its code, so å, ä and ö come through. Empty name =
+# no such group.
+GROUP_NAME_SYSEX = (0x7D, 0x4D, 0x42, 0x01)
+GROUP_NAME_WIDTH = 54    # pixels available for a name above S and M
 SOLO_COLOR = "#CDB866"   # muted yellow
 MUTE_COLOR = "#C98F6E"   # muted terracotta
 
@@ -536,7 +542,7 @@ class MainPanel(QWidget):
         self.edit_mode = False
         self.selected_slot = None
         self._level_sent = None
-        self.groups = [{"exists": False, "solo": False, "mute": False} for _ in range(NUM_GROUPS)]
+        self.groups = [{"exists": False, "solo": False, "mute": False, "name": ""} for _ in range(NUM_GROUPS)]
         self.state_path = self.read_last_file()
         self.midi_out = None
         self.init_midi()
@@ -624,6 +630,9 @@ class MainPanel(QWidget):
         if not self.midi_in or not hasattr(self, "vu_left"):
             return
         for msg in self.midi_in.iter_pending():
+            if msg.type == "sysex":
+                self.on_sysex(msg.data)
+                continue
             if msg.type != "control_change" or msg.channel != METER_CHANNEL:
                 continue
             if msg.control in (1, 2):
@@ -694,15 +703,37 @@ class MainPanel(QWidget):
                 self.update_group(i)
                 return
 
+    def on_sysex(self, data):
+        data = tuple(data)
+        n = len(GROUP_NAME_SYSEX)
+        if data[:n] == GROUP_NAME_SYSEX and len(data) > n and data[n] < NUM_GROUPS:
+            i = data[n]
+            body = data[n + 1:]
+            self.groups[i]["name"] = "".join(
+                chr((body[k] << 7) | body[k + 1]) for k in range(0, len(body) - 1, 2)).strip()
+            self.update_group(i)
+
+    def short_name(self, name):
+        """Upper case, cut to fit above the S and M buttons."""
+        name = name.upper()
+        fm = QFontMetrics(self.group_font)
+        while name and fm.horizontalAdvance(name) > GROUP_NAME_WIDTH:
+            name = name[:-1].rstrip()
+        return name
+
     def update_group(self, i):
         g = self.groups[i]
         self.solo_buttons[i].setState(g["exists"], g["solo"])
         self.mute_buttons[i].setState(g["exists"], g["mute"])
-        self.group_labels[i].setStyleSheet(
-            "border: none; background: transparent; font-size: 11px; font-weight: bold; color: %s;"
-            % ("#D1D5DB" if g["exists"] else "#4B5563"))
-        self.group_labels[i].setToolTip(f"Group {i + 1}" if g["exists"] else
-                                        f"Group {i + 1}: not in the project")
+        label = self.group_labels[i]
+        name = g["name"] if g["exists"] else ""
+        label.setText(self.short_name(name) or str(i + 1))
+        label.setStyleSheet("border: none; background: transparent; color: %s;"
+                            % ("#D1D5DB" if g["exists"] else "#4B5563"))
+        if not g["exists"]:
+            label.setToolTip(f"Group {i + 1}: not in the project")
+        else:
+            label.setToolTip(f"Group {i + 1}: {name}" if name else f"Group {i + 1}")
 
     # --- state -------------------------------------------------------------
 
@@ -1083,9 +1114,14 @@ class MainPanel(QWidget):
         grid.setRowStretch(1, 1)
         grid.setRowStretch(2, 1)
         self.group_labels, self.solo_buttons, self.mute_buttons = [], [], []
+        self.group_font = QFont("Arial")
+        self.group_font.setPixelSize(11)
+        self.group_font.setBold(True)
         for i in range(NUM_GROUPS):
             lbl = QLabel(str(i + 1))
             lbl.setAlignment(Qt.AlignCenter)
+            lbl.setFont(self.group_font)
+            lbl.setMinimumWidth(GROUP_NAME_WIDTH)
             solo = GroupButton("S", SOLO_COLOR)
             mute = GroupButton("M", MUTE_COLOR)
             solo.clicked.connect(lambda i=i: self.on_group_clicked(i, "solo"))

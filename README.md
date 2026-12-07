@@ -11,7 +11,7 @@ Masterbus UI makes no sound itself. It is a PyQt5 window that sends MIDI to Bitw
 - **CHAIN:** 12 slots, one per device on the master track. Click to switch a device on or off; a lit button means the device is on.
 - **COMPOSE / MASTER:** each mode remembers which slots are on. Switching mode sends all slots, so the whole chain changes at once.
 - **MATCH:** switches a Tool in Bitwig's Control Room on, only in MASTER mode, and **MATCH LEVEL** sets its gain from -36 dB to 0 dB. Use it to bring the mastered sound down to the level of the unmastered one and compare fairly.
-- **GROUPS:** solo and mute for the first 8 group tracks at the top level of the project, in the order they appear. No mapping: the Masterbus UI Meter script finds the groups itself, whatever they are called, and the lamps show what Bitwig reports, also when you click solo or mute in Bitwig.
+- **GROUPS:** solo and mute for the first 8 group tracks at the top level of the project, in the order they appear. No mapping: the Masterbus UI Meter script finds the groups itself, whatever they are called, and shows their names from Bitwig above the buttons. The lamps show what Bitwig reports, also when you click solo or mute in Bitwig.
 - **EDIT:** name the slots after your devices. Empty slots show "—" and are locked.
 - **PEAK:** digital peak meter in dBFS for left and right, with a two-second peak hold.
 - VU meters driven by Bitwig's master track level
@@ -113,7 +113,27 @@ The Tool is on only when MATCH is on **and** the mode is MASTER. In COMPOSE it i
 
 Bitwig stores controller mappings in the **project**, not in presets. Masterbus UI's presets only hold the slot names, which slots are on in each mode, MATCH and MATCH LEVEL; they do not hold any mappings. Opening a preset in Masterbus UI never maps anything in Bitwig, and a new Bitwig project needs its own mappings.
 
-A good habit is to keep one small template project that holds your mapped master chain, and start new projects from it.
+A template project carries the mappings from song to song; see [Workflow](#workflow).
+
+## Workflow
+
+### 1. Control Room
+
+Add a Control Room in Bitwig. Route the Master track to the Control Room, and the Control Room to your hardware output (in my setup the output is called *Studio*). The MATCH Tool and listening tools such as Big Listen live in the Control Room, so they only change what you hear and are never part of an export.
+
+### 2. A template
+
+Save a project that holds the master chain, the Triband UI chain if you use it, the Control Room and all your mappings, and use it as a template. Mappings are stored in the project, not in presets, so the template is what carries them from song to song.
+
+### 3. New songs
+
+Start from the template and save it under the song's name.
+
+### 4. Older songs
+
+Open the template, drag the groups in from the old song, and save the template under the song's name. That way all the mappings and the Control Room come along.
+
+Older projects may have old mappings of their own on the same CC numbers, for example from an earlier version of your chain. If they come along, two things answer to the same control. In that case remove the old mappings.
 
 ## Using Masterbus UI
 
@@ -165,8 +185,11 @@ Empty slots and groups that do not exist send nothing. CC 49–67 are read by th
 | Solo of group 1–8 | 50–57 | 127 = on, 0 = off |
 | Mute of group 1–8 | 60–67 | 127 = on, 0 = off |
 | Group 1–8 exists | 70–77 | 127 = yes, 0 = no |
+| Name of group 1–8 | SysEx | `F0 7D 4D 42 01 <group 0–7> <name> F7` |
 
-The group values are sent whenever something changes in Bitwig, and all of them again after CC 49.
+The group values and names are sent whenever something changes in Bitwig, and all of them again after CC 49.
+
+In the name message, `7D` is the manufacturer ID for non-commercial use, `4D 42` is "MB" and `01` means group name. SysEx data bytes are 7-bit, so each character of the name is sent as two bytes: the high and the low 7 bits of its Unicode code point. That covers å, ä, ö and other accented letters; characters above U+3FFF arrive as "?". Names are at most 32 characters, and an empty name means the group does not exist. The window shows the names in capitals, cut to fit above the buttons; hover over a name to see all of it.
 
 Both scales were checked in Bitwig: the Tool's Gain against what the Tool shows, and the peak values against Bitwig's K-20 meter with a steady tone.
 
@@ -198,7 +221,7 @@ Note the difference between the two kinds of matching. Masterbus UI's MATCH comp
 ## Known limitations
 
 - **One-way control for the chain and MATCH.** Masterbus UI cannot read the slots, the Tool or its gain back from Bitwig. Whatever you change directly in Bitwig is overwritten the next time you press F5, switch mode or click that slot. GROUPS is the exception: it always shows Bitwig's state.
-- GROUPS shows numbers, not the groups' names, and only the first 8 top-level groups.
+- GROUPS shows only the first 8 top-level groups, and long names are cut to fit.
 - MATCH LEVEL moves in steps of 0.5625 dB, the resolution of one MIDI CC over the Tool's range.
 - The meters show the master track level.
 - Linux only.

@@ -22,6 +22,14 @@ host.defineMidiPorts(1, 1);  // Virtual Raw MIDI/3 both in and out
 //     CC 50-57 = solo of group 1-8,  127 = on, 0 = off
 //     CC 60-67 = mute of group 1-8,  127 = on, 0 = off
 //     CC 70-77 = group 1-8 exists,   127 = yes, 0 = no
+//     SysEx    = name of group 1-8, sent when it changes and after CC 49:
+//                F0 7D 4D 42 01 <group 0-7> <name> F7
+//                (7D = non-commercial ID, 4D 42 = "MB", 01 = group name).
+//                SysEx data bytes are 7-bit, so each character is sent as
+//                two bytes, high and low 7 bits of its code (up to U+3FFF,
+//                which covers å, ä, ö and other accented letters; anything
+//                above is sent as "?"). At most 32 characters. An empty
+//                name means the group does not exist.
 // No clashes: channel 4 already uses CC 20-31, 40 and 41; channel 15 uses CC 1-4.
 
 var IN_CHANNEL = 3;        // MIDI channel 4
@@ -29,9 +37,12 @@ var OUT_STATUS = 0xBE;     // control change, MIDI channel 15
 var MAX_GROUPS = 8;
 var TOP_TRACKS = 64;       // top-level tracks looked through to find the groups
 var CC_SOLO = 50, CC_MUTE = 60, CC_EXISTS = 70, CC_REQUEST = 49;
+var SYSEX_NAME = "F07D4D4201";  // header of the group name message
+var MAX_NAME = 32;
 
 var out;
 var last = {};             // last value sent per CC (meters and groups)
+var lastName = [];         // last group name sent, per group
 var tracks;
 
 function init() {
@@ -53,6 +64,7 @@ function init() {
         t.isGroup().markInterested();
         t.solo().markInterested();
         t.mute().markInterested();
+        t.name().markInterested();
     }
     println("Masterbus UI Meter 1.1.0: meters and groups ready");
 }
@@ -87,6 +99,7 @@ function onMidi(status, d1, d2) {
             delete last[CC_SOLO + n];
             delete last[CC_MUTE + n];
             delete last[CC_EXISTS + n];
+            delete lastName[n];
         }
         return;  // flush() sends everything again
     }
@@ -110,7 +123,25 @@ function flush() {
         send(CC_EXISTS + n, t ? 127 : 0);
         send(CC_SOLO + n, t && t.solo().get() ? 127 : 0);
         send(CC_MUTE + n, t && t.mute().get() ? 127 : 0);
+        sendName(n, t ? t.name().get() : "");
     }
+}
+
+function hex2(v) {
+    return (v < 16 ? "0" : "") + v.toString(16).toUpperCase();
+}
+
+function sendName(n, name) {
+    name = String(name || "").substr(0, MAX_NAME);
+    if (name === lastName[n]) return;
+    lastName[n] = name;
+    var msg = SYSEX_NAME + hex2(n);
+    for (var i = 0; i < name.length; i++) {
+        var c = name.charCodeAt(i);
+        if (c < 32 || c > 0x3FFF) c = 0x3F;  // "?"
+        msg += hex2(c >> 7) + hex2(c & 0x7F);
+    }
+    out.sendSysex(msg + "F7");
 }
 
 function exit() {}
