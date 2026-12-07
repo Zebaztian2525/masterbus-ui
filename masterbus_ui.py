@@ -51,6 +51,18 @@ SLOT_CC_BASE = 20   # slot 1-12 -> CC 20-31, 127 = on, 0 = off
 TOOL_ON_CC = 40     # Control Room Tool on/off
 TOOL_GAIN_CC = 41   # Control Room Tool Gain (MATCH LEVEL)
 
+# GROUPS: solo and mute for the top-level group tracks, handled by the
+# Masterbus UI Meter script (no mapping). The lamps show what the script
+# reports, not what was clicked.
+NUM_GROUPS = 8
+GROUP_REQUEST_CC = 49    # out, channel 4: ask the script for the whole group state
+GROUP_SOLO_CC = 50       # out, channel 4: toggle solo of group 1-8 (CC 50-57)
+GROUP_MUTE_CC = 60       # out, channel 4: toggle mute of group 1-8 (CC 60-67)
+GROUP_EXISTS_CC = 70     # in, channel 15: group 1-8 exists (CC 70-77);
+                         # solo and mute come back on CC 50-57 and 60-67
+SOLO_COLOR = "#CDB866"   # muted yellow
+MUTE_COLOR = "#C98F6E"   # muted terracotta
+
 NUM_SLOTS = 12
 EMPTY_NAME = "—"
 DEFAULT_NAMES = [
@@ -197,6 +209,53 @@ class ModeButton(QWidget):
         painter.setFont(QFont("Arial", 10, QFont.Bold))
         draw_lit_button(painter, QRectF(0, 0, self.width(), self.height()),
                         self.on, self.color, self.text, text_off=self.text_off)
+
+
+class GroupButton(QWidget):
+    """Small S or M button for one group. Lit = what Bitwig reports.
+    A group that does not exist is grey and locked."""
+    clicked = pyqtSignal()
+
+    def __init__(self, text, color, parent=None):
+        super().__init__(parent)
+        self.text = text
+        self.color = color
+        self.on = False
+        self.enabled = False
+        self.setFixedSize(44, 32)
+        self.setContextMenuPolicy(Qt.PreventContextMenu)
+        self.setCursor(Qt.ArrowCursor)
+
+    def setState(self, enabled, on):
+        enabled, on = bool(enabled), bool(on) and bool(enabled)
+        if (enabled, on) != (self.enabled, self.on):
+            self.enabled, self.on = enabled, on
+            self.setCursor(Qt.PointingHandCursor if enabled else Qt.ArrowCursor)
+            self.update()
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.LeftButton and self.enabled:
+            self.clicked.emit()
+        event.accept()
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        painter.setFont(QFont("Arial", 9, QFont.Bold))
+        rect = QRectF(0, 0, self.width(), self.height())
+        if self.enabled:
+            draw_lit_button(painter, rect, self.on, self.color, self.text)
+        else:
+            # Locked: flat, dark and dim
+            painter.setRenderHint(QPainter.Antialiasing)
+            painter.setPen(Qt.NoPen)
+            painter.setBrush(QColor("#111214"))
+            painter.drawRoundedRect(rect, 6, 6)
+            face = rect.adjusted(5, 5, -5, -5)
+            painter.setBrush(QColor("#1C1E21"))
+            painter.setPen(QPen(QColor("#2A2D31"), 1))
+            painter.drawRoundedRect(face, 4, 4)
+            painter.setPen(QColor("#3B3F45"))
+            painter.drawText(face, Qt.AlignCenter, self.text)
 
 
 class LevelKnob(QWidget):
@@ -475,6 +534,7 @@ class MainPanel(QWidget):
         self.edit_mode = False
         self.selected_slot = None
         self._level_sent = None
+        self.groups = [{"exists": False, "solo": False, "mute": False} for _ in range(NUM_GROUPS)]
         self.state_path = self.read_last_file()
         self.midi_out = None
         self.init_midi()
@@ -486,6 +546,8 @@ class MainPanel(QWidget):
         self.set_edit(False)
         if loaded:
             self.send_all()
+        else:
+            self.request_groups()
         QShortcut(QKeySequence("F5"), self, activated=self.send_all)
         QShortcut(QKeySequence("Ctrl+S"), self, activated=self.save_now)
         QShortcut(QKeySequence("Ctrl+Shift+S"), self, activated=self.save_as)
@@ -566,6 +628,8 @@ class MainPanel(QWidget):
                 self.meter_target[msg.control - 1] = msg.value / 127.0
             elif msg.control in (3, 4):
                 self.peak_meter.setPeak(msg.control - 3, msg.value)
+            else:
+                self.on_group_cc(msg.control, msg.value)
         self.peak_meter.tick()
         for i, vu in enumerate((self.vu_left, self.vu_right)):
             t = self.meter_target[i]
@@ -574,8 +638,9 @@ class MainPanel(QWidget):
             self.meter_level[i] = lv
             vu.setLevel(lv)
 
-    def send_cc(self, cc_num, value):
-        self.schedule_save()
+    def send_cc(self, cc_num, value, save=True):
+        if save:
+            self.schedule_save()
         if self.midi_out:
             try:
                 self.midi_out.send(mido.Message("control_change", channel=MIDI_CHANNEL,
@@ -604,7 +669,38 @@ class MainPanel(QWidget):
             self.send_slot(i)
         self.send_tool()
         self.send_level(force=True)
+        self.request_groups()
         print("Sent all values.")
+
+    # --- GROUPS ------------------------------------------------------------
+
+    def request_groups(self):
+        """Ask the Bitwig script to send the whole group state (CC 49)."""
+        self.send_cc(GROUP_REQUEST_CC, 127, save=False)
+
+    def on_group_clicked(self, index, kind):
+        # Only asks Bitwig to toggle; the lamp changes when the script answers
+        if self.groups[index]["exists"]:
+            base = GROUP_SOLO_CC if kind == "solo" else GROUP_MUTE_CC
+            self.send_cc(base + index, 127, save=False)
+
+    def on_group_cc(self, cc, value):
+        for base, key in ((GROUP_SOLO_CC, "solo"), (GROUP_MUTE_CC, "mute"), (GROUP_EXISTS_CC, "exists")):
+            if base <= cc < base + NUM_GROUPS:
+                i = cc - base
+                self.groups[i][key] = value >= 64
+                self.update_group(i)
+                return
+
+    def update_group(self, i):
+        g = self.groups[i]
+        self.solo_buttons[i].setState(g["exists"], g["solo"])
+        self.mute_buttons[i].setState(g["exists"], g["mute"])
+        self.group_labels[i].setStyleSheet(
+            "border: none; background: transparent; font-size: 11px; font-weight: bold; color: %s;"
+            % ("#D1D5DB" if g["exists"] else "#4B5563"))
+        self.group_labels[i].setToolTip(f"Group {i + 1}" if g["exists"] else
+                                        f"Group {i + 1}: not in the project")
 
     # --- state -------------------------------------------------------------
 
@@ -848,15 +944,16 @@ class MainPanel(QWidget):
         main.setContentsMargins(26, 18, 26, 20)
         main.setSpacing(30)
 
-        # Left column: title, then MODE and MATCH LEVEL
+        # Left column: small title, GROUPS, then MODE and MATCH LEVEL
         left = QVBoxLayout()
         left.setSpacing(0)
-        left.addStretch(2)
         brand = QLabel("MASTERBUS")
-        brand.setStyleSheet("color: #F3F4F6; font-family: 'Arial Black', Arial; font-size: 52px; "
-                            "font-style: italic; letter-spacing: 3px; background: transparent;")
+        brand.setStyleSheet("color: #9CA3AF; font-family: 'Arial Black', Arial; font-size: 15px; "
+                            "font-style: italic; letter-spacing: 2px; background: transparent;")
         left.addWidget(brand)
-        left.addStretch(3)
+        left.addSpacing(6)
+        left.addWidget(self.create_groups_box())
+        left.addStretch(1)
 
         lower = QHBoxLayout()
         lower.setSpacing(22)
@@ -970,6 +1067,30 @@ class MainPanel(QWidget):
         for text, slot in (("OPEN", self.open_file), ("SAVE", self.save_now), ("SAVE AS", self.save_as)):
             row.addWidget(self.make_bar_button(text, slot))
         return bar
+
+    def create_groups_box(self):
+        box = self.create_section_box("GROUPS", size=13)
+        grid = QGridLayout()
+        grid.setHorizontalSpacing(10)
+        grid.setVerticalSpacing(6)
+        self.group_labels, self.solo_buttons, self.mute_buttons = [], [], []
+        for i in range(NUM_GROUPS):
+            lbl = QLabel(str(i + 1))
+            lbl.setAlignment(Qt.AlignCenter)
+            solo = GroupButton("S", SOLO_COLOR)
+            mute = GroupButton("M", MUTE_COLOR)
+            solo.clicked.connect(lambda i=i: self.on_group_clicked(i, "solo"))
+            mute.clicked.connect(lambda i=i: self.on_group_clicked(i, "mute"))
+            grid.addWidget(lbl, 0, i)
+            grid.addWidget(solo, 1, i)
+            grid.addWidget(mute, 2, i)
+            self.group_labels.append(lbl)
+            self.solo_buttons.append(solo)
+            self.mute_buttons.append(mute)
+        box.layout().addLayout(grid)
+        for i in range(NUM_GROUPS):
+            self.update_group(i)
+        return box
 
     def create_section_box(self, title, size=11):
         box = QFrame()

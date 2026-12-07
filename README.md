@@ -174,6 +174,14 @@ Check that the *Masterbus UI Meter* controller is added in Bitwig with Virtual R
 **Watching the MIDI.**
 `aseqdump -p "Masterbus UI"` shows everything the window sends. aseqdump counts channels from 0, so channel 4 shows as `3`.
 
+## Works well with
+
+Masterbus UI controls what is on in the master chain: COMPOSE or MASTER, the devices and the groups. It is deliberately not a monitoring tool.
+
+For monitoring, a dedicated listening plugin in Bitwig's Control Room fits well alongside it. A tip from my own setup: I use **Big Listen** by Big Man Labs. It covers mono, side, difference and L/R swap checks, A/B against reference tracks with its own level matching, and LUFS, true peak and correlation metering.
+
+Note the difference between the two kinds of matching. Masterbus UI's MATCH compares your mix with and without mastering, while a reference tool compares your mix with other songs.
+
 ## Known limitations
 
 - **One-way control.** Masterbus UI cannot read values back from Bitwig. Whatever you change directly in Bitwig is overwritten the next time you press F5, switch mode or click that slot.
