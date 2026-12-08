@@ -10,7 +10,7 @@ Masterbus UI makes no sound itself. It is a PyQt5 window that sends MIDI to Bitw
 
 - **CHAIN:** the first 12 devices at the top level of the master track, in the order they appear. No mapping: the Masterbus UI Meter script finds the devices itself and shows their names from Bitwig. Click to switch a device on or off; the lamps show what Bitwig reports, also when you click a device in Bitwig. Empty places are grey and locked.
 - **COMPOSE / MASTER:** each mode remembers which devices are on, by name, not by place. Switching mode sets them all at once, and the same setup works in songs where the chain looks different.
-- **MATCH:** switches a Tool in Bitwig's Control Room on, only in MASTER mode, and **MATCH LEVEL** sets its gain from -36 dB to 0 dB. Use it to bring the mastered sound down to the level of the unmastered one and compare fairly.
+- **MATCH:** switches a Tool on a Control Room track after the master on, only in MASTER mode, and **MATCH LEVEL** sets its gain from -36 dB to 0 dB. Use it to bring the mastered sound down to the level of the unmastered one and compare fairly.
 - **GROUPS:** solo and mute for the first 8 group tracks at the top level of the project, in the order they appear. No mapping: the Masterbus UI Meter script finds the groups itself, whatever they are called, and shows their names from Bitwig above the buttons, with a thin stripe in each group's colour from Bitwig. The lamps show what Bitwig reports, also when you click solo or mute in Bitwig.
 - **EDIT:** give a device a short display name, such as "ReelBus" for TB_ReelBus_v4. Underscores in Bitwig names are shown as spaces, so long plugin names wrap instead of being cut.
 - **PEAK:** digital peak meter in dBFS for left and right, with a two-second peak hold.
@@ -91,9 +91,22 @@ If you added the controller with an earlier version of the script, which only ha
 
 ### 3. The MATCH Tool in the Control Room
 
-MATCH needs a **Tool** device in Bitwig's **Control Room**, not on the master track. The Control Room only affects what you hear, so the Tool is never part of an export or a bounce.
+Bitwig has no built-in Control Room like Cubase, but you can build one with a track that comes after the master. Everything on that track only affects what you hear, never what you export.
 
-1. Add a **Tool** device in the Control Room.
+**Set up the Control Room track:**
+
+1. Add a new effect track and name it **Control Room**.
+2. Leave its input at **No input**, and set its output to **Studio**.
+3. Set the **Master** track's output to **Control Room**.
+4. Put monitoring-only devices on the Control Room track, such as the MATCH Tool, room correction or headphone plugins.
+
+![The Control Room track after the Master track, with the MATCH Tool first](docs/control-room.png)
+
+When you export, export the Master track. The Control Room track comes after it, so nothing on it ends up in the file.
+
+**Add the MATCH Tool:**
+
+1. Add a **Tool** device first on the Control Room track, before any room correction or headphone plugins.
 2. Select **MASTER** in Masterbus UI and switch **MATCH** on.
 3. Right-click the Tool's on/off button, choose **Map to Controller**, and click **MATCH** twice (off and on again), so Bitwig hears CC 40.
 4. Right-click the Tool's **Gain**, choose **Map to Controller**, and turn **MATCH LEVEL**.
@@ -129,7 +142,7 @@ Your presets carry over: the slot names and on/off states of each mode become th
 
 ### 1. Control Room
 
-Add a Control Room in Bitwig. Route the Master track to the Control Room, and the Control Room to your hardware output (in my setup the output is called *Studio*). The MATCH Tool and listening tools such as Big Listen live in the Control Room, so they only change what you hear and are never part of an export.
+Set up a Control Room track after the Master track, as in [step 3](#3-the-match-tool-in-the-control-room): route the Master track to it, and it to your hardware output (in my setup the output is called *Studio*). The MATCH Tool and listening tools such as Big Listen live on that track, so they only change what you hear and are never part of an export.
 
 ### 2. A template
 
@@ -236,7 +249,7 @@ Check that the *Masterbus UI Meter* controller has Virtual Raw MIDI/3 as **input
 
 Masterbus UI controls what is on in the master chain: COMPOSE or MASTER, the devices and the groups. It is deliberately not a monitoring tool.
 
-For monitoring, a dedicated listening plugin in Bitwig's Control Room fits well alongside it. A tip from my own setup: I use **Big Listen** by Big Man Labs. It covers mono, side, difference and L/R swap checks, A/B against reference tracks with its own level matching, and LUFS, true peak and correlation metering.
+For monitoring, a dedicated listening plugin on the Control Room track fits well alongside it. A tip from my own setup: I use **Big Listen** by Big Man Labs. It covers mono, side, difference and L/R swap checks, A/B against reference tracks with its own level matching, and LUFS, true peak and correlation metering.
 
 Note the difference between the two kinds of matching. Masterbus UI's MATCH compares your mix with and without mastering, while a reference tool compares your mix with other songs.
 
