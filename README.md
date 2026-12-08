@@ -11,7 +11,7 @@ Masterbus UI makes no sound itself. It is a PyQt5 window that sends MIDI to Bitw
 - **CHAIN:** the first 12 devices at the top level of the master track, in the order they appear. No mapping: the Masterbus UI Meter script finds the devices itself and shows their names from Bitwig. Click to switch a device on or off; the lamps show what Bitwig reports, also when you click a device in Bitwig. Empty places are grey and locked.
 - **COMPOSE / MASTER:** each mode remembers which devices are on, by name, not by place. Switching mode sets them all at once, and the same setup works in songs where the chain looks different.
 - **MATCH:** switches a Tool in Bitwig's Control Room on, only in MASTER mode, and **MATCH LEVEL** sets its gain from -36 dB to 0 dB. Use it to bring the mastered sound down to the level of the unmastered one and compare fairly.
-- **GROUPS:** solo and mute for the first 8 group tracks at the top level of the project, in the order they appear. No mapping: the Masterbus UI Meter script finds the groups itself, whatever they are called, and shows their names from Bitwig above the buttons. The lamps show what Bitwig reports, also when you click solo or mute in Bitwig.
+- **GROUPS:** solo and mute for the first 8 group tracks at the top level of the project, in the order they appear. No mapping: the Masterbus UI Meter script finds the groups itself, whatever they are called, and shows their names from Bitwig above the buttons, with a thin stripe in each group's colour from Bitwig. The lamps show what Bitwig reports, also when you click solo or mute in Bitwig.
 - **EDIT:** give a device a short display name, such as "ReelBus" for TB_ReelBus_v4. Underscores in Bitwig names are shown as spaces, so long plugin names wrap instead of being cut.
 - **PEAK:** digital peak meter in dBFS for left and right, with a two-second peak hold.
 - VU meters driven by Bitwig's master track level
@@ -29,7 +29,7 @@ Masterbus UI makes no sound itself. It is a PyQt5 window that sends MIDI to Bitw
 ### Debian package
 
 ```bash
-sudo dpkg -i masterbus-ui_1.2.0_all.deb
+sudo dpkg -i masterbus-ui_1.3.0_all.deb
 sudo apt install -f
 ```
 
@@ -114,6 +114,10 @@ Bitwig stores controller mappings in the **project**, not in presets. The only m
 
 A template project carries the mappings from song to song; see [Workflow](#workflow).
 
+## Upgrading from 1.2
+
+Install the new package and copy the new Masterbus UI Meter script into your Bitwig scripts folder, as in [step 2](#2-the-masterbus-ui-meter-script), then restart Bitwig. The group colours need the new script; nothing else changes.
+
 ## Upgrading from 1.0 or 1.1
 
 1. Install the new package and copy the new Masterbus UI Meter script into your Bitwig scripts folder, as in [step 2](#2-the-masterbus-ui-meter-script), then restart Bitwig. Check that the script has Virtual Raw MIDI/3 as both input and output.
@@ -196,10 +200,13 @@ Empty places and groups that do not exist send nothing. CC 49–91 are read by t
 | Mute of group 1–8 | 60–67 | 127 = on, 0 = off |
 | Group 1–8 exists | 70–77 | 127 = yes, 0 = no |
 | Name of group 1–8 | SysEx | `F0 7D 4D 42 01 <group 0–7> <name> F7` |
+| Colour of group 1–8 | SysEx | `F0 7D 4D 42 03 <group 0–7> <r> <g> <b> F7`, r, g and b 0–127 |
 | Device 1–12 is on | 80–91 | 127 = on, 0 = off (also 0 for an empty place) |
 | Name of device 1–12 | SysEx | `F0 7D 4D 42 02 <device 0–11> <name> F7` |
 
-The group and device values and names are sent whenever something changes in Bitwig, and all of them again after CC 49.
+The group and device values, names and colours are sent whenever something changes in Bitwig, and all of them again after CC 49.
+
+In the colour message, `03` means group colour. Bitwig gives each colour component as 0.0–1.0; the script sends it as 0–127 and Masterbus UI shows it as 0–255. Colours are only sent for groups that exist, and a group without a colour has no stripe.
 
 In the name messages, `7D` is the manufacturer ID for non-commercial use, `4D 42` is "MB", and `01` means group name and `02` device name. SysEx data bytes are 7-bit, so each character of the name is sent as two bytes: the high and the low 7 bits of its Unicode code point. That covers å, ä, ö and other accented letters; characters above U+3FFF arrive as "?". Names are at most 32 characters, and an empty name means the group or device does not exist. GROUPS shows the names in capitals, cut to fit above the buttons; hover over a name to see all of it.
 
@@ -211,7 +218,7 @@ Both scales were checked in Bitwig: the Tool's Gain against what the Tool shows,
 Check that Masterbus UI printed `Connected ... to ...` in the terminal, that the Generic MIDI Keyboard controller uses Virtual Raw MIDI/1, and that the project's audio engine is active.
 
 **CHAIN stays grey.**
-Check that the *Masterbus UI Meter* controller has Virtual Raw MIDI/3 as both input and output, and that it is version 1.2.0 (Settings → Controllers). Press F5 to ask for the chain again.
+Check that the *Masterbus UI Meter* controller has Virtual Raw MIDI/3 as both input and output, and that it is version 1.3.0 (Settings → Controllers). Press F5 to ask for the chain again.
 
 **MATCH does not respond.**
 Check that the Tool's on/off button and Gain are mapped in this project, as in [step 3](#3-the-match-tool-in-the-control-room).

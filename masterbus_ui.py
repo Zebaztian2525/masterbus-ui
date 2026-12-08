@@ -71,6 +71,10 @@ GROUP_EXISTS_CC = 70     # in, channel 15: group 1-8 exists (CC 70-77);
 # high and low 7 bits of its code, so å, ä and ö come through. Empty name =
 # no such group.
 GROUP_NAME_SYSEX = (0x7D, 0x4D, 0x42, 0x01)
+# Group colours: F0 7D 4D 42 03 <group 0-7> <r> <g> <b> F7, r/g/b 0-127,
+# drawn as a thin stripe above the group's name
+GROUP_COLOR_SYSEX = (0x7D, 0x4D, 0x42, 0x03)
+GROUP_STRIPE = 3         # pixels at the original window size; scales with it
 # CHAIN: on/off for the devices at the top level of the master track, also
 # handled by the Masterbus UI Meter script (no mapping). Out on channel 4,
 # CC 80-91 = switch device 1-12 on (127) or off (0); back on channel 15,
@@ -572,7 +576,8 @@ class MainPanel(QWidget):
         self.edit_mode = False
         self.selected_slot = None
         self._level_sent = None
-        self.groups = [{"exists": False, "solo": False, "mute": False, "name": ""} for _ in range(NUM_GROUPS)]
+        self.groups = [{"exists": False, "solo": False, "mute": False, "name": "",
+                        "color": None} for _ in range(NUM_GROUPS)]
         self.state_path = self.read_last_file()
         self.host_window = None  # the ScaledWindow that shows the panel
         self.midi_out = None
@@ -759,6 +764,12 @@ class MainPanel(QWidget):
         n = len(GROUP_NAME_SYSEX)
         if len(data) <= n:
             return
+        if data[:n] == GROUP_COLOR_SYSEX and data[n] < NUM_GROUPS and len(data) >= n + 4:
+            # 0-127 from the script -> 0-255
+            rgb = [min(255, round(v * 255 / 127)) for v in data[n + 1:n + 4]]
+            self.groups[data[n]]["color"] = "#%02X%02X%02X" % tuple(rgb)
+            self.update_group(data[n])
+            return
         body = data[n + 1:]
         name = "".join(chr((body[k] << 7) | body[k + 1]) for k in range(0, len(body) - 1, 2)).strip()
         if data[:n] == GROUP_NAME_SYSEX and data[n] < NUM_GROUPS:
@@ -788,8 +799,12 @@ class MainPanel(QWidget):
         label = self.group_labels[i]
         name = g["name"] if g["exists"] else ""
         label.setText(self.short_name(name) or str(i + 1))
-        label.setStyleSheet("border: none; background: transparent; color: %s;"
-                            % ("#D1D5DB" if g["exists"] else "#4B5563"))
+        # The stripe is always there, transparent without a colour, so the
+        # names do not move when colours arrive
+        stripe = g["color"] if g["exists"] and g["color"] else "transparent"
+        label.setStyleSheet("border: none; border-radius: 0; border-top: %dpx solid %s; padding-top: 2px; "
+                            "background: transparent; color: %s;"
+                            % (GROUP_STRIPE, stripe, "#D1D5DB" if g["exists"] else "#4B5563"))
         if not g["exists"]:
             label.setToolTip(f"Group {i + 1}: not in the project")
         else:

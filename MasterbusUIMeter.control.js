@@ -1,6 +1,6 @@
 loadAPI(17);
 host.setShouldFailOnDeprecatedUse(false);
-host.defineController("Masterbus UI", "Masterbus UI Meter", "1.2.0", "e68abf98-cc22-45fb-9994-ef89677ab0cd", "Jan Ekbom");
+host.defineController("Masterbus UI", "Masterbus UI Meter", "1.3.0", "e68abf98-cc22-45fb-9994-ef89677ab0cd", "Jan Ekbom");
 host.defineMidiPorts(1, 1);  // Virtual Raw MIDI/3 both in and out
 
 // METERS. Sends the master track level to Masterbus UI on MIDI channel 15:
@@ -30,6 +30,10 @@ host.defineMidiPorts(1, 1);  // Virtual Raw MIDI/3 both in and out
 //                which covers å, ä, ö and other accented letters; anything
 //                above is sent as "?"). At most 32 characters. An empty
 //                name means the group does not exist.
+//     SysEx    = colour of group 1-8, sent when it changes and after CC 49:
+//                F0 7D 4D 42 03 <group 0-7> <r> <g> <b> F7
+//                (03 = group colour; r, g and b are 0-127). Only sent for
+//                groups that exist.
 //
 // CHAIN. On/off for the devices at the top level of the master track, in the
 // order they appear, at most 12. Found by the script, so nothing needs mapping.
@@ -54,6 +58,7 @@ var MAX_GROUPS = 8;
 var TOP_TRACKS = 64;       // top-level tracks looked through to find the groups
 var CC_SOLO = 50, CC_MUTE = 60, CC_EXISTS = 70, CC_REQUEST = 49;
 var SYSEX_NAME = "F07D4D4201";  // header of the group name message
+var SYSEX_COLOR = "F07D4D4203"; // header of the group colour message
 var MAX_NAME = 32;
 var MAX_DEVICES = 12;
 var CC_DEVICE = 80;              // in and out: device 1-12 on/off (CC 80-91)
@@ -62,6 +67,8 @@ var SYSEX_DEVICE = "F07D4D4202"; // header of the device name message
 var out;
 var last = {};             // last value sent per CC (meters and groups)
 var lastName = [];         // last group name sent, per group
+var lastColor = [];        // last group colour sent, per group, as hex "RRGGBB"
+var trackColor = [];       // latest colour per top-level track, from Bitwig, 0-127
 var lastDeviceName = [];   // last device name sent, per place in the chain
 var tracks;
 var devices;               // the devices at the top level of the master track
@@ -95,8 +102,19 @@ function init() {
         t.solo().markInterested();
         t.mute().markInterested();
         t.name().markInterested();
+        observeColor(t, i);
     }
-    println("Masterbus UI Meter 1.2.0: meters, groups and chain ready");
+    println("Masterbus UI Meter 1.3.0: meters, groups and chain ready");
+}
+
+// Bitwig gives r, g and b as 0.0-1.0; kept per track as 0-127. flush()
+// sends them per group, since which track is group n can change.
+function observeColor(track, i) {
+    track.color().addValueObserver(function (r, g, b) {
+        trackColor[i] = [r, g, b].map(function (c) {
+            return Math.max(0, Math.min(127, Math.round(c * 127)));
+        });
+    });
 }
 
 function observeMeter(track, channel, peak, cc) {
@@ -112,14 +130,19 @@ function send(cc, v) {
     }
 }
 
-// The top-level group tracks, in project order, at most MAX_GROUPS
-function groups() {
+// Bank positions of the top-level group tracks, in project order, at most MAX_GROUPS
+function groupPositions() {
     var list = [];
     for (var i = 0; i < TOP_TRACKS && list.length < MAX_GROUPS; i++) {
         var t = tracks.getItemAt(i);
-        if (t.exists().get() && t.isGroup().get()) list.push(t);
+        if (t.exists().get() && t.isGroup().get()) list.push(i);
     }
     return list;
+}
+
+// The top-level group tracks, in project order, at most MAX_GROUPS
+function groups() {
+    return groupPositions().map(function (i) { return tracks.getItemAt(i); });
 }
 
 function onMidi(status, d1, d2) {
@@ -130,6 +153,7 @@ function onMidi(status, d1, d2) {
             delete last[CC_MUTE + n];
             delete last[CC_EXISTS + n];
             delete lastName[n];
+            delete lastColor[n];
         }
         for (var k = 0; k < MAX_DEVICES; k++) {
             delete last[CC_DEVICE + k];
@@ -157,13 +181,15 @@ function onMidi(status, d1, d2) {
 
 // Called by Bitwig after anything has changed: send what differs
 function flush() {
-    var g = groups();
+    var pos = groupPositions();
     for (var n = 0; n < MAX_GROUPS; n++) {
-        var t = g[n];
+        var t = n < pos.length ? tracks.getItemAt(pos[n]) : null;
         send(CC_EXISTS + n, t ? 127 : 0);
         send(CC_SOLO + n, t && t.solo().get() ? 127 : 0);
         send(CC_MUTE + n, t && t.mute().get() ? 127 : 0);
         sendName(n, t ? t.name().get() : "");
+        if (t) sendColor(n, trackColor[pos[n]]);
+        else delete lastColor[n];  // a group that comes back gets its colour sent
     }
     for (var k = 0; k < MAX_DEVICES; k++) {
         var dev = devices.getItemAt(k);
@@ -182,6 +208,14 @@ function sendName(n, name) {
     if (name === lastName[n]) return;
     lastName[n] = name;
     sendNameSysex(SYSEX_NAME, n, name);
+}
+
+function sendColor(n, rgb) {
+    if (!rgb) return;  // no colour from Bitwig yet
+    var hex = hex2(rgb[0]) + hex2(rgb[1]) + hex2(rgb[2]);
+    if (hex === lastColor[n]) return;
+    lastColor[n] = hex;
+    out.sendSysex(SYSEX_COLOR + hex2(n) + hex + "F7");
 }
 
 function sendDeviceName(n, name) {
