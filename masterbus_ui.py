@@ -8,11 +8,13 @@ import time
 import mido
 from PyQt5.QtWidgets import (
     QApplication, QWidget, QVBoxLayout, QHBoxLayout, QGridLayout,
-    QLabel, QFrame, QPushButton, QLineEdit, QShortcut, QFileDialog, QSizePolicy
+    QLabel, QFrame, QPushButton, QLineEdit, QShortcut, QFileDialog, QSizePolicy,
+    QGraphicsView, QGraphicsScene
 )
 from PyQt5.QtCore import Qt, QPointF, QRectF, pyqtSignal, QTimer
 from PyQt5.QtGui import (
-    QPainter, QColor, QPen, QBrush, QFont, QFontMetrics, QLinearGradient, QRadialGradient, QIcon, QKeySequence
+    QPainter, QColor, QPen, QBrush, QFont, QFontMetrics, QLinearGradient, QRadialGradient, QIcon, QKeySequence,
+    QTransform
 )
 
 PORT_NAME = "Masterbus UI"
@@ -41,13 +43,17 @@ def peak_text(value):
 CONFIG_DIR = os.path.join(os.path.expanduser("~"), ".config", "masterbus-ui")
 os.makedirs(os.path.join(CONFIG_DIR, "presets"), exist_ok=True)
 STATE_FILE = os.path.join(CONFIG_DIR, "default.json")
+# Display names for CHAIN, per device key (the Bitwig name, "EQ+ #2" for the
+# second device with the same name), shared by all presets and projects:
+# {"TB_Sibalance_v4": "Sibilance", "EQ+ #2": "Air EQ", ...}
+DISPLAY_NAMES_FILE = os.path.join(CONFIG_DIR, "display-names.json")
 PROJECT_DIR = os.path.join(CONFIG_DIR, "presets")
 LAST_FILE = os.path.join(CONFIG_DIR, "last.txt")
+WINDOW_FILE = os.path.join(CONFIG_DIR, "window.json")  # window size, for next start
 
 # MIDI: everything on channel 4 (mido counts from 0). Triband UI uses channels
 # 1-3 and its Focus script does not listen to channel 4.
 MIDI_CHANNEL = 3
-SLOT_CC_BASE = 20   # slot 1-12 -> CC 20-31, 127 = on, 0 = off
 TOOL_ON_CC = 40     # Control Room Tool on/off
 TOOL_GAIN_CC = 41   # Control Room Tool Gain (MATCH LEVEL)
 
@@ -65,13 +71,22 @@ GROUP_EXISTS_CC = 70     # in, channel 15: group 1-8 exists (CC 70-77);
 # high and low 7 bits of its code, so å, ä and ö come through. Empty name =
 # no such group.
 GROUP_NAME_SYSEX = (0x7D, 0x4D, 0x42, 0x01)
+# CHAIN: on/off for the devices at the top level of the master track, also
+# handled by the Masterbus UI Meter script (no mapping). Out on channel 4,
+# CC 80-91 = switch device 1-12 on (127) or off (0); back on channel 15,
+# CC 80-91 = device 1-12 is on. The lamps show what the script reports.
+# Device names come as SysEx type 02: F0 7D 4D 42 02 <device 0-11> <name> F7,
+# coded like the group names. Empty name = no device in that place.
+CHAIN_CC = 80
+DEVICE_NAME_SYSEX = (0x7D, 0x4D, 0x42, 0x02)
 GROUP_NAME_WIDTH = 54    # pixels available for a name above S and M
 SOLO_COLOR = "#CDB866"   # muted yellow
 MUTE_COLOR = "#C98F6E"   # muted terracotta
 
 NUM_SLOTS = 12
 EMPTY_NAME = "—"
-DEFAULT_NAMES = [
+# Slot names of presets from 1.1 and earlier, used when such a file has none
+OLD_DEFAULT_NAMES = [
     "EQ+", "Mid-Side Split", "Sibilance", "Triband", "Sculpt", "ReelBus",
     "StereoFX", "Peak Limiter", "Tool", "", "", "",
 ]
@@ -127,9 +142,23 @@ def draw_lit_button(painter, rect, on, color, text, text_off="#9CA3AF", text_on=
     painter.drawText(face.adjusted(3, 2, -3, -2), Qt.AlignCenter | Qt.TextWordWrap, text)
 
 
+def draw_locked_button(painter, rect, text):
+    """Locked button: flat, dark and dim (empty CHAIN place, missing group)."""
+    painter.setRenderHint(QPainter.Antialiasing)
+    painter.setPen(Qt.NoPen)
+    painter.setBrush(QColor("#111214"))
+    painter.drawRoundedRect(rect, 6, 6)
+    face = rect.adjusted(5, 5, -5, -5)
+    painter.setBrush(QColor("#1C1E21"))
+    painter.setPen(QPen(QColor("#2A2D31"), 1))
+    painter.drawRoundedRect(face, 4, 4)
+    painter.setPen(QColor("#3B3F45"))
+    painter.drawText(face, Qt.AlignCenter, text)
+
+
 class ChainSlot(QWidget):
-    """One place in the master chain. The main window decides what a click does:
-    toggle on/off normally, or select the slot while EDIT is on."""
+    """One place in the master chain. Name and lamp come from Bitwig; an empty
+    place (no device there) is grey and locked."""
     clicked = pyqtSignal(int)
     COLOR = "#C5E88A"
     SELECT_COLOR = "#F4D03F"
@@ -137,7 +166,8 @@ class ChainSlot(QWidget):
     def __init__(self, index, name="", parent=None):
         super().__init__(parent)
         self.index = index
-        self.name = ""
+        self.name = ""      # the device's name in Bitwig
+        self.display = ""   # own short name from the EDIT row, "" = none
         self.on = False
         self.selected = False
         self.setFixedSize(78, 66)
@@ -148,9 +178,10 @@ class ChainSlot(QWidget):
         return not self.name
 
     def setOn(self, v):
-        v = bool(v) and not self.is_empty()  # empty slots are locked off
-        if v != self.on:
-            self.on = v
+        # Kept as reported even while the place is empty: the script sends the
+        # lamp before the name, so a new device that is already on stays lit
+        if bool(v) != self.on:
+            self.on = bool(v)
             self.update()
 
     def setSelected(self, v):
@@ -160,15 +191,22 @@ class ChainSlot(QWidget):
 
     def setName(self, name):
         self.name = name.strip()
-        self.setToolTip(self.name)
         self.updateCursor()
-        if self.is_empty():
-            self.setOn(False)
         self.update()
 
+    def setDisplay(self, display):
+        if display != self.display:
+            self.display = display
+            self.update()
+
+    def shown_name(self):
+        """The display name if there is one, otherwise the Bitwig name with _ as
+        spaces, so names like TB_ReelBus_v4 can wrap onto two lines."""
+        return self.display or self.name.replace("_", " ")
+
     def updateCursor(self, edit=False):
-        clickable = edit or not self.is_empty()
-        self.setCursor(Qt.PointingHandCursor if clickable else Qt.ArrowCursor)
+        # Empty places are locked, also while EDIT is on
+        self.setCursor(Qt.ArrowCursor if self.is_empty() else Qt.PointingHandCursor)
 
     def mousePressEvent(self, event):
         if event.button() == Qt.LeftButton:
@@ -179,7 +217,10 @@ class ChainSlot(QWidget):
         painter = QPainter(self)
         painter.setFont(QFont("Arial", 9, QFont.Bold))
         rect = QRectF(0, 0, self.width(), self.height())
-        draw_lit_button(painter, rect, self.on, self.COLOR, self.name or EMPTY_NAME)
+        if self.is_empty():
+            draw_locked_button(painter, rect, EMPTY_NAME)
+        else:
+            draw_lit_button(painter, rect, self.on, self.COLOR, self.shown_name())
         if self.selected:
             painter.setBrush(Qt.NoBrush)
             painter.setPen(QPen(QColor(self.SELECT_COLOR), 1.5))
@@ -253,17 +294,7 @@ class GroupButton(QWidget):
         if self.enabled:
             draw_lit_button(painter, rect, self.on, self.color, self.text)
         else:
-            # Locked: flat, dark and dim
-            painter.setRenderHint(QPainter.Antialiasing)
-            painter.setPen(Qt.NoPen)
-            painter.setBrush(QColor("#111214"))
-            painter.drawRoundedRect(rect, 6, 6)
-            face = rect.adjusted(5, 5, -5, -5)
-            painter.setBrush(QColor("#1C1E21"))
-            painter.setPen(QPen(QColor("#2A2D31"), 1))
-            painter.drawRoundedRect(face, 4, 4)
-            painter.setPen(QColor("#3B3F45"))
-            painter.drawText(face, Qt.AlignCenter, self.text)
+            draw_locked_button(painter, rect, self.text)
 
 
 class LevelKnob(QWidget):
@@ -532,11 +563,10 @@ class MainPanel(QWidget):
     def __init__(self):
         super().__init__()
         self.mode = MODE_MASTER
-        # Which slots are on, remembered separately for COMPOSE and MASTER
-        self.mode_slots = {
-            MODE_COMPOSE: [False] * NUM_SLOTS,
-            MODE_MASTER: [False] * NUM_SLOTS,
-        }
+        # Which devices are on, remembered separately for COMPOSE and MASTER,
+        # by device name (see device_key), not by place in the chain
+        self.mode_devices = {MODE_COMPOSE: {}, MODE_MASTER: {}}
+        self.display_names = self.load_display_names()
         self.match_on = False
         self.slots = []
         self.edit_mode = False
@@ -544,6 +574,7 @@ class MainPanel(QWidget):
         self._level_sent = None
         self.groups = [{"exists": False, "solo": False, "mute": False, "name": ""} for _ in range(NUM_GROUPS)]
         self.state_path = self.read_last_file()
+        self.host_window = None  # the ScaledWindow that shows the panel
         self.midi_out = None
         self.init_midi()
         self.init_meter_in()
@@ -554,13 +585,23 @@ class MainPanel(QWidget):
         self.set_edit(False)
         if loaded:
             self.send_all()
+            # The device names arrive from the script just after the request
+            # in send_all; then the chain can be set by name
+            QTimer.singleShot(500, self.send_chain)
         else:
             self.request_groups()
-        QShortcut(QKeySequence("F5"), self, activated=self.send_all)
-        QShortcut(QKeySequence("Ctrl+S"), self, activated=self.save_now)
-        QShortcut(QKeySequence("Ctrl+Shift+S"), self, activated=self.save_as)
-        QShortcut(QKeySequence("Ctrl+O"), self, activated=self.open_file)
         self.update_title()
+
+    def add_shortcuts(self, window):
+        """Keyboard shortcuts, on the window that has the keyboard focus."""
+        QShortcut(QKeySequence("F5"), window, activated=self.send_all)
+        QShortcut(QKeySequence("Ctrl+S"), window, activated=self.save_now)
+        QShortcut(QKeySequence("Ctrl+Shift+S"), window, activated=self.save_as)
+        QShortcut(QKeySequence("Ctrl+O"), window, activated=self.open_file)
+
+    def win(self):
+        """The real window: the panel itself is drawn inside a ScaledWindow."""
+        return self.host_window or self
 
     # --- MIDI --------------------------------------------------------------
 
@@ -639,6 +680,8 @@ class MainPanel(QWidget):
                 self.meter_target[msg.control - 1] = msg.value / 127.0
             elif msg.control in (3, 4):
                 self.peak_meter.setPeak(msg.control - 3, msg.value)
+            elif CHAIN_CC <= msg.control < CHAIN_CC + NUM_SLOTS:
+                self.slots[msg.control - CHAIN_CC].setOn(msg.value >= 64)
             else:
                 self.on_group_cc(msg.control, msg.value)
         self.peak_meter.tick()
@@ -659,10 +702,19 @@ class MainPanel(QWidget):
             except Exception as e:
                 print(f"MIDI error: {e}")
 
-    def send_slot(self, index):
-        """Send one slot's on/off. Empty slots are locked and send nothing."""
+    def send_device(self, index, on):
+        """Ask the script to switch device 1-12 on or off. Empty places send nothing."""
         if not self.slots[index].is_empty():
-            self.send_cc(SLOT_CC_BASE + index, 127 if self.mode_slots[self.mode][index] else 0)
+            self.send_cc(CHAIN_CC + index, 127 if on else 0, save=False)
+
+    def send_chain(self):
+        """Set every device the current mode remembers. Devices it has no memory
+        of (never clicked in this mode) are left as they are in Bitwig."""
+        memory = self.mode_devices[self.mode]
+        for i in range(NUM_SLOTS):
+            key = self.device_key(i)
+            if key in memory:
+                self.send_device(i, memory[key])
 
     def send_tool(self):
         self.send_cc(TOOL_ON_CC, 127 if self.tool_active() else 0)
@@ -676,8 +728,7 @@ class MainPanel(QWidget):
             self.schedule_save()
 
     def send_all(self):
-        for i in range(NUM_SLOTS):
-            self.send_slot(i)
+        self.send_chain()
         self.send_tool()
         self.send_level(force=True)
         self.request_groups()
@@ -706,12 +757,21 @@ class MainPanel(QWidget):
     def on_sysex(self, data):
         data = tuple(data)
         n = len(GROUP_NAME_SYSEX)
-        if data[:n] == GROUP_NAME_SYSEX and len(data) > n and data[n] < NUM_GROUPS:
+        if len(data) <= n:
+            return
+        body = data[n + 1:]
+        name = "".join(chr((body[k] << 7) | body[k + 1]) for k in range(0, len(body) - 1, 2)).strip()
+        if data[:n] == GROUP_NAME_SYSEX and data[n] < NUM_GROUPS:
+            self.groups[data[n]]["name"] = name
+            self.update_group(data[n])
+        elif data[:n] == DEVICE_NAME_SYSEX and data[n] < NUM_SLOTS:
             i = data[n]
-            body = data[n + 1:]
-            self.groups[i]["name"] = "".join(
-                chr((body[k] << 7) | body[k + 1]) for k in range(0, len(body) - 1, 2)).strip()
-            self.update_group(i)
+            changed = name != self.slots[i].name
+            self.slots[i].setName(name)  # empty name: locked and off
+            self.update_slot_names()
+            if changed and i == self.selected_slot:
+                # Another device took the selected place, or it became empty
+                self.select_slot(None if not name else i)
 
     def short_name(self, name):
         """Upper case, cut to fit above the S and M buttons."""
@@ -737,16 +797,36 @@ class MainPanel(QWidget):
 
     # --- state -------------------------------------------------------------
 
+    def device_key(self, index):
+        """Name under which COMPOSE and MASTER remember the device in place
+        index. A second device with the same name is "EQ+ #2", and so on, counted
+        from the start of the chain. Empty places have no key."""
+        name = self.slots[index].name
+        if not name:
+            return None
+        n = sum(1 for s in self.slots[:index] if s.name == name)
+        return name if n == 0 else f"{name} #{n + 1}"
+
+    def update_slot_names(self):
+        """Display names and tooltips. The tooltip always gives the Bitwig name,
+        as COMPOSE and MASTER remember it ("EQ+ #2")."""
+        for i, slot in enumerate(self.slots):
+            key = self.device_key(i)
+            slot.setDisplay(self.display_names.get(key, "") if key else "")
+            slot.setToolTip(f"Device {i + 1}: {key}" if key else f"Device {i + 1}: empty")
+
     def on_slot_clicked(self, index):
+        slot = self.slots[index]
+        if slot.is_empty():
+            return  # empty places are locked: no toggle, no MIDI, no EDIT
         if self.edit_mode:
             self.select_slot(index)
             return
-        slot = self.slots[index]
-        if slot.is_empty():
-            return  # empty slots are locked: no toggle, no MIDI
-        slot.setOn(not slot.on)
-        self.mode_slots[self.mode][index] = slot.on
-        self.send_slot(index)
+        # Only asks Bitwig to switch; the lamp changes when the script answers
+        on = not slot.on
+        self.mode_devices[self.mode][self.device_key(index)] = on
+        self.send_device(index, on)
+        self.schedule_save()
 
     # --- EDIT row ----------------------------------------------------------
 
@@ -763,7 +843,8 @@ class MainPanel(QWidget):
         self.selected_slot = index
         for slot in self.slots:
             slot.setSelected(slot.index == index)
-        self.name_edit.setText(self.slots[index].name if index is not None else "")
+        key = self.device_key(index) if index is not None else None
+        self.name_edit.setText(self.display_names.get(key, "") if key else "")
         self.update_edit_row()
         if index is not None:
             self.name_edit.setFocus()
@@ -779,52 +860,66 @@ class MainPanel(QWidget):
         elif self.selected_slot is None:
             self.name_edit.setPlaceholderText("Click a slot to select it")
         else:
-            self.name_edit.setPlaceholderText(f"Slot {self.selected_slot + 1} is empty")
+            self.name_edit.setPlaceholderText(
+                f"Short name for {self.device_key(self.selected_slot)}")
 
     def rename_slot(self):
-        if self.selected_slot is None:
-            return
-        self.set_slot_name(self.selected_slot, self.name_edit.text())
+        if self.selected_slot is not None:
+            self.set_display_name(self.device_key(self.selected_slot), self.name_edit.text())
 
     def clear_slot(self):
-        if self.selected_slot is None:
-            return
-        self.name_edit.clear()
-        self.set_slot_name(self.selected_slot, "")
+        if self.selected_slot is not None:
+            self.name_edit.clear()
+            self.set_display_name(self.device_key(self.selected_slot), "")
 
-    def set_slot_name(self, index, name):
-        slot = self.slots[index]
-        name = name.strip()
-        if name == slot.name:
+    def set_display_name(self, key, display):
+        """Give a device key ("EQ+", "EQ+ #2") a display name, or take it away
+        with "". Applies in all presets and projects. COMPOSE and MASTER still
+        remember devices by the key, never by the display name."""
+        display = display.strip()
+        if not key or display == self.display_names.get(key, ""):
             return
-        if not name and not slot.is_empty():
-            # Turn the device off in Bitwig one last time before the slot is
-            # emptied; after that the slot is locked and sends nothing.
-            self.send_cc(SLOT_CC_BASE + index, 0)
-            for states in self.mode_slots.values():
-                states[index] = False
-        slot.setName(name)
-        slot.updateCursor(self.edit_mode)
-        self.name_edit.setText(slot.name)
-        self.update_edit_row()
-        self.schedule_save()
+        if display:
+            self.display_names[key] = display
+        else:
+            self.display_names.pop(key, None)
+        self.save_display_names()
+        self.update_slot_names()
+        if self.selected_slot is not None:
+            self.name_edit.setText(display)
+
+    def load_display_names(self):
+        try:
+            with open(DISPLAY_NAMES_FILE) as f:
+                data = json.load(f)
+            return {str(k): str(v).strip() for k, v in data.items() if str(v).strip()}
+        except FileNotFoundError:
+            return {}
+        except Exception as e:
+            print(f"Could not read display names {DISPLAY_NAMES_FILE}: {e}")
+            return {}
+
+    def save_display_names(self):
+        try:
+            with open(DISPLAY_NAMES_FILE, "w") as f:
+                json.dump(self.display_names, f, indent=1, ensure_ascii=False, sort_keys=True)
+        except Exception as e:
+            print(f"Could not save display names: {e}")
 
     def set_mode(self, mode):
         if mode == self.mode:
             return
         self.mode = mode
         self.apply_mode()
-        # Switching mode sends all 12 slots (except empty ones) and the Tool state
-        for i in range(NUM_SLOTS):
-            self.send_slot(i)
+        # Switching mode sets every device the new mode remembers, and the Tool
+        self.send_chain()
         self.send_tool()
+        self.schedule_save()
         print("Mode:", MODE_NAMES[mode])
 
     def apply_mode(self):
         self.btn_compose.setOn(self.mode == MODE_COMPOSE)
         self.btn_master.setOn(self.mode == MODE_MASTER)
-        for slot, on in zip(self.slots, self.mode_slots[self.mode]):
-            slot.setOn(on)
         self.btn_match.setOn(self.match_on)
 
     def toggle_match(self):
@@ -862,7 +957,7 @@ class MainPanel(QWidget):
 
     def update_title(self):
         name = self.preset_name()
-        self.setWindowTitle("Masterbus UI - Master Chain Control for Bitwig - " + name)
+        self.win().setWindowTitle("Masterbus UI - Master Chain Control for Bitwig - " + name)
         if hasattr(self, "file_label"):
             self.file_label.setText("Preset: " + name)
 
@@ -877,7 +972,7 @@ class MainPanel(QWidget):
 
     def save_as(self):
         os.makedirs(PROJECT_DIR, exist_ok=True)
-        path, _ = QFileDialog.getSaveFileName(self, "Save preset as", PROJECT_DIR,
+        path, _ = QFileDialog.getSaveFileName(self.win(), "Save preset as", PROJECT_DIR,
                                               "Masterbus UI presets (*.json)")
         if not path:
             return
@@ -891,7 +986,7 @@ class MainPanel(QWidget):
 
     def open_file(self):
         os.makedirs(PROJECT_DIR, exist_ok=True)
-        path, _ = QFileDialog.getOpenFileName(self, "Open preset", PROJECT_DIR,
+        path, _ = QFileDialog.getOpenFileName(self.win(), "Open preset", PROJECT_DIR,
                                               "Masterbus UI presets (*.json)")
         if path:
             self.open_path(path)
@@ -913,8 +1008,7 @@ class MainPanel(QWidget):
     def save_state(self):
         data = {
             "mode": MODE_NAMES[self.mode].lower(),
-            "names": [s.name for s in self.slots],
-            "slots": {MODE_NAMES[m].lower(): list(v) for m, v in self.mode_slots.items()},
+            "devices": {MODE_NAMES[m].lower(): dict(v) for m, v in self.mode_devices.items()},
             "match": self.match_on,
             "match_level": self.level_knob.value,  # CC 0-64
         }
@@ -930,14 +1024,19 @@ class MainPanel(QWidget):
         try:
             with open(self.state_path) as f:
                 data = json.load(f)
-            names = [str(n) for n in data.get("names", DEFAULT_NAMES)][:NUM_SLOTS]
-            names += [""] * (NUM_SLOTS - len(names))
-            mode_slots = {}
+            mode_devices = {}
             for m, mode_name in enumerate(MODE_NAMES):
-                states = [bool(v) for v in data.get("slots", {}).get(mode_name.lower(), [])][:NUM_SLOTS]
-                states += [False] * (NUM_SLOTS - len(states))
-                # Empty slots are always off
-                mode_slots[m] = [on and bool(n.strip()) for on, n in zip(states, names)]
+                key = mode_name.lower()
+                if "devices" in data:
+                    mode_devices[m] = {str(k): bool(v) for k, v in data["devices"].get(key, {}).items()}
+                else:
+                    # Preset from 1.1 or earlier: slot names plus on/off per place
+                    names = [str(n).strip() for n in data.get("names", OLD_DEFAULT_NAMES)]
+                    states = data.get("slots", {}).get(key, [])
+                    mode_devices[m] = {}
+                    for name, on in zip(names, states):
+                        if name and name not in mode_devices[m]:
+                            mode_devices[m][name] = bool(on)
             mode = MODE_NAMES.index(str(data.get("mode", "master")).upper())
             match_on = bool(data.get("match", False))
             level = max(MATCH_MIN_CC, min(MATCH_MAX_CC,
@@ -945,9 +1044,7 @@ class MainPanel(QWidget):
         except Exception as e:
             print(f"Could not read settings {self.state_path}: {e}")
             return False
-        for slot, name in zip(self.slots, names):
-            slot.setName(name)
-        self.mode_slots = mode_slots
+        self.mode_devices = mode_devices
         self.mode = mode
         self.match_on = match_on
         self.level_knob.value = level
@@ -962,12 +1059,15 @@ class MainPanel(QWidget):
             self._save_timer.timeout.connect(self.save_state)
         self._save_timer.start(600)
 
-    def closeEvent(self, event):
+    def shutdown(self):
         self.save_state()
         if self.midi_out:
             self.midi_out.close()
         if self.midi_in:
             self.midi_in.close()
+
+    def closeEvent(self, event):
+        self.shutdown()
         event.accept()
 
     # --- layout ------------------------------------------------------------
@@ -1002,7 +1102,7 @@ class MainPanel(QWidget):
         grid.setHorizontalSpacing(10)
         grid.setVerticalSpacing(10)
         for i in range(NUM_SLOTS):
-            slot = ChainSlot(i, DEFAULT_NAMES[i])
+            slot = ChainSlot(i)  # empty until the script sends the names
             slot.clicked.connect(self.on_slot_clicked)
             self.slots.append(slot)
             grid.addWidget(slot, i // 6, i % 6)
@@ -1068,6 +1168,7 @@ class MainPanel(QWidget):
         row.setSpacing(8)
         self.btn_edit = self.make_bar_button("EDIT", checkable=True)
         self.btn_edit.toggled.connect(self.set_edit)
+        self.btn_edit.setToolTip("Give a device in CHAIN a shorter display name")
         row.addWidget(self.btn_edit)
         self.name_edit = QLineEdit()
         self.name_edit.setFixedHeight(26)
@@ -1166,10 +1267,82 @@ class MainPanel(QWidget):
         painter.fillRect(self.rect(), bg_grad)
 
 
+class ScaledWindow(QGraphicsView):
+    """The window around the panel. The panel is laid out once, at its original
+    size, and drawn scaled, from 60 % up: dragging a corner scales buttons, knob, meters and
+    text in the same proportion. The window keeps the panel's shape, and its
+    size is remembered for the next start."""
+    BACKGROUND = "#17191C"  # around the panel while a corner is being dragged
+    MIN_SCALE = 0.6         # smallest size: text is still readable
+    MAX_SCALE = 4.0
+
+    def __init__(self, panel):
+        super().__init__()
+        self.panel = panel
+        self.base = panel.size()
+        scene = QGraphicsScene(self)
+        self.proxy = scene.addWidget(panel)
+        self.setScene(scene)
+        self.setFrameShape(QFrame.NoFrame)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing | QPainter.SmoothPixmapTransform)
+        self.setBackgroundBrush(QColor(self.BACKGROUND))
+        self.setAlignment(Qt.AlignCenter)
+        self.setMinimumSize(self.base * self.MIN_SCALE)
+        # Snap back to the panel's shape shortly after a corner is let go
+        self._shape_timer = QTimer(self)
+        self._shape_timer.setSingleShot(True)
+        self._shape_timer.timeout.connect(self.keep_shape)
+        panel.host_window = self
+        panel.add_shortcuts(self)
+        panel.update_title()
+        self.resize(self.saved_size())
+
+    def scale(self):
+        return min(self.width() / self.base.width(), self.height() / self.base.height())
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        s = max(self.MIN_SCALE, self.scale())
+        self.setTransform(QTransform.fromScale(s, s))
+        self.setSceneRect(self.proxy.sceneBoundingRect())
+        self._shape_timer.start(250)
+
+    def keep_shape(self):
+        if self.isMaximized() or self.isFullScreen():
+            return  # the window manager decides; the panel is centred
+        s = max(self.MIN_SCALE, self.scale())
+        w, h = round(self.base.width() * s), round(self.base.height() * s)
+        if abs(w - self.width()) > 1 or abs(h - self.height()) > 1:
+            self.resize(w, h)
+
+    def saved_size(self):
+        try:
+            with open(WINDOW_FILE) as f:
+                s = float(json.load(f).get("scale", 1.0))
+        except Exception:
+            s = 1.0
+        s = max(self.MIN_SCALE, min(s, self.MAX_SCALE))
+        return self.base * s
+
+    def save_size(self):
+        try:
+            with open(WINDOW_FILE, "w") as f:
+                json.dump({"scale": round(self.scale(), 4)}, f)
+        except Exception as e:
+            print(f"Could not save the window size: {e}")
+
+    def closeEvent(self, event):
+        self.save_size()
+        self.panel.shutdown()
+        event.accept()
+
+
 if __name__ == '__main__':
     app = QApplication(sys.argv)
     app.setDesktopFileName("masterbus-ui")
     app.setWindowIcon(QIcon.fromTheme("masterbus-ui"))
-    window = MainPanel()
+    window = ScaledWindow(MainPanel())
     window.show()
     sys.exit(app.exec_())

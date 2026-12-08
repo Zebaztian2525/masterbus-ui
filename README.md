@@ -8,13 +8,14 @@ Masterbus UI makes no sound itself. It is a PyQt5 window that sends MIDI to Bitw
 
 ## Features
 
-- **CHAIN:** 12 slots, one per device on the master track. Click to switch a device on or off; a lit button means the device is on.
-- **COMPOSE / MASTER:** each mode remembers which slots are on. Switching mode sends all slots, so the whole chain changes at once.
+- **CHAIN:** the first 12 devices at the top level of the master track, in the order they appear. No mapping: the Masterbus UI Meter script finds the devices itself and shows their names from Bitwig. Click to switch a device on or off; the lamps show what Bitwig reports, also when you click a device in Bitwig. Empty places are grey and locked.
+- **COMPOSE / MASTER:** each mode remembers which devices are on, by name, not by place. Switching mode sets them all at once, and the same setup works in songs where the chain looks different.
 - **MATCH:** switches a Tool in Bitwig's Control Room on, only in MASTER mode, and **MATCH LEVEL** sets its gain from -36 dB to 0 dB. Use it to bring the mastered sound down to the level of the unmastered one and compare fairly.
 - **GROUPS:** solo and mute for the first 8 group tracks at the top level of the project, in the order they appear. No mapping: the Masterbus UI Meter script finds the groups itself, whatever they are called, and shows their names from Bitwig above the buttons. The lamps show what Bitwig reports, also when you click solo or mute in Bitwig.
-- **EDIT:** name the slots after your devices. Empty slots show "—" and are locked.
+- **EDIT:** give a device a short display name, such as "ReelBus" for TB_ReelBus_v4. Underscores in Bitwig names are shown as spaces, so long plugin names wrap instead of being cut.
 - **PEAK:** digital peak meter in dBFS for left and right, with a two-second peak hold.
 - VU meters driven by Bitwig's master track level
+- Scalable window: drag a corner and everything grows or shrinks in the same proportion, down to 60 % of the original size. The size is remembered.
 - Presets: open, save and save as, and settings are remembered between sessions
 
 ## Requirements
@@ -28,7 +29,7 @@ Masterbus UI makes no sound itself. It is a PyQt5 window that sends MIDI to Bitw
 ### Debian package
 
 ```bash
-sudo dpkg -i masterbus-ui_1.1.0_all.deb
+sudo dpkg -i masterbus-ui_1.2.0_all.deb
 sudo apt install -f
 ```
 
@@ -60,14 +61,14 @@ The script copies `masterbus_ui.py`, `MasterbusUIMeter.control.js` and the icons
 
 | Bitwig controller | Port | Direction | What it does |
 |---|---|---|---|
-| Generic MIDI Keyboard | Virtual Raw MIDI/1 | Into Bitwig | Receives the buttons and the MATCH LEVEL knob. All your mappings belong to this controller. |
-| Masterbus UI Meter | Virtual Raw MIDI/3 | Into and out of Bitwig | Sends the master track level to the VU and peak meters, and handles solo and mute for GROUPS. Needs both input and output on /3. |
+| Generic MIDI Keyboard | Virtual Raw MIDI/1 | Into Bitwig | Receives MATCH and MATCH LEVEL, the only two mappings Masterbus UI needs. |
+| Masterbus UI Meter | Virtual Raw MIDI/3 | Into and out of Bitwig | Handles CHAIN and GROUPS and sends the master track level to the meters. Needs both input and output on /3. |
 
-The Generic MIDI Keyboard is required: without it, Masterbus UI controls nothing. Without the Masterbus UI Meter, everything works except the meters and GROUPS.
+Both are needed. Without the Masterbus UI Meter, only MATCH and MATCH LEVEL work; without the Generic MIDI Keyboard, everything except MATCH works.
 
-### 1. The control connection (required)
+### 1. The control connection
 
-Masterbus UI can only control Bitwig through a **Generic MIDI Keyboard** controller on **Virtual Raw MIDI/1**. Bitwig does not have one until you add it, so without this step the window does nothing in Bitwig.
+MATCH and MATCH LEVEL reach Bitwig through a **Generic MIDI Keyboard** controller on **Virtual Raw MIDI/1**. Bitwig does not have one until you add it.
 
 Masterbus UI connects itself to the first *Virtual Raw MIDI* device when it starts.
 
@@ -75,9 +76,9 @@ In Bitwig: **Settings → Controllers → Add Controller → Generic → Generic
 
 If you already use Triband UI, you have added this controller already, and the two programs share it. Do not add a second one. Masterbus UI sends on MIDI channel 4, which Triband UI does not use.
 
-### 2. The meters and GROUPS (optional)
+### 2. The Masterbus UI Meter script
 
-The Masterbus UI Meter script drives both the meters and GROUPS. Copy it into the folder **MasterbusUIMeter** in your Bitwig scripts folder:
+The Masterbus UI Meter script drives CHAIN, GROUPS and the meters. Copy it into the folder **MasterbusUIMeter** in your Bitwig scripts folder:
 
 ```bash
 mkdir -p "$HOME/Bitwig Studio/Controller Scripts/MasterbusUIMeter"
@@ -101,19 +102,24 @@ Keep the Gain mapping at its full range. Masterbus UI expects CC 0–127 to cove
 
 The Tool is on only when MATCH is on **and** the mode is MASTER. In COMPOSE it is always off, so switching between COMPOSE and MASTER with MATCH on compares the two chains at matched loudness.
 
-### 4. Mapping the slots
+### 4. CHAIN needs no mapping
 
-1. Click **EDIT**, click a slot, type the name of the device, and press **RENAME** (or Enter). Click **EDIT** again when all slots are named. Empty slots are locked and send nothing, so a slot must have a name before it can be mapped.
-2. Right-click the on/off button of a device on the master track, choose **Map to Controller**, then click the matching slot in Masterbus UI.
-3. Repeat for each device. Press **F5** afterwards so Bitwig and the window agree.
+The script reads the devices at the top level of the master track, so CHAIN works in every project as soon as the script is added. A device inside a container (Chain, FX Layer and so on) is not shown on its own; the container is one place.
 
-**CLEAR** switches the device off one last time before it empties the slot, so a device you remove from the window is never left on in Bitwig.
+COMPOSE and MASTER remember each device by its Bitwig name. A second device with the same name is remembered as "EQ+ #2", a third as "EQ+ #3", counted from the start of the chain. Hover over a place to see the name it is remembered by.
 
 ### 5. Mappings live in the project
 
-Bitwig stores controller mappings in the **project**, not in presets. Masterbus UI's presets only hold the slot names, which slots are on in each mode, MATCH and MATCH LEVEL; they do not hold any mappings. Opening a preset in Masterbus UI never maps anything in Bitwig, and a new Bitwig project needs its own mappings.
+Bitwig stores controller mappings in the **project**, not in presets. The only mappings Masterbus UI needs are MATCH and MATCH LEVEL. Masterbus UI's presets hold which devices are on in each mode, MATCH and MATCH LEVEL; they do not hold any mappings. Opening a preset in Masterbus UI never maps anything in Bitwig, and a new Bitwig project needs its own MATCH mappings.
 
 A template project carries the mappings from song to song; see [Workflow](#workflow).
+
+## Upgrading from 1.0 or 1.1
+
+1. Install the new package and copy the new Masterbus UI Meter script into your Bitwig scripts folder, as in [step 2](#2-the-masterbus-ui-meter-script), then restart Bitwig. Check that the script has Virtual Raw MIDI/3 as both input and output.
+2. Remove the old slot mappings on CC 20–31, MIDI channel 4, from the Generic MIDI Keyboard in your template and your projects: CHAIN no longer sends them, so they are no longer needed. Keep the MATCH mappings on CC 40 and 41.
+
+Your presets carry over: the slot names and on/off states of each mode become the same setup by device name. If a slot name was not the device's name in Bitwig, switch that device on or off once in each mode.
 
 ## Workflow
 
@@ -137,29 +143,33 @@ Older projects may have old mappings of their own on the same CC numbers, for ex
 
 ## Using Masterbus UI
 
-![EDIT mode with a slot selected](docs/masterbus-ui-edit.png)
+![EDIT mode with a device selected](docs/masterbus-ui-edit.png)
 
 | Action | How |
 |---|---|
-| Switch a device on or off | Click its slot |
+| Switch a device on or off | Click its place in CHAIN. The lamp lights when Bitwig confirms it. Grey places are empty and locked. |
 | Switch between COMPOSE and MASTER | Click **COMPOSE** or **MASTER** |
 | Switch the MATCH Tool on or off | Click **MATCH** |
 | Turn MATCH LEVEL | Drag up/down, or use the mouse wheel (about 1.1 dB per notch) |
 | Fine-tune MATCH LEVEL | Hold **Ctrl** while dragging or turning the wheel (0.5625 dB per notch) |
 | Reset MATCH LEVEL to 0 dB | Right-click the knob |
-| Name or empty a slot | **EDIT**, click the slot, then **RENAME** or **CLEAR** |
+| Give a device a display name | **EDIT**, click the device, type a short name, then **RENAME** (or Enter). The name belongs to that Bitwig name ("EQ+" and "EQ+ #2" each have their own) and is used in all projects. |
+| Remove a display name | **EDIT**, click the device, then **CLEAR** |
+| Make the window larger or smaller | Drag a corner. Everything scales in the same proportion, and the window keeps its shape. The smallest size is 60 % of the original, where the text is still readable. |
 | Solo or mute a group | Click **S** or **M** under the group's number. The lamp lights when Bitwig confirms it. Grey groups do not exist in the project and are locked. |
 | Reset the peak hold | Click the PEAK display |
-| Send all values to Bitwig, and fetch the group state again | **F5** |
+| Send all values to Bitwig, and fetch CHAIN and GROUPS again | **F5** |
 | Save | **SAVE** or Ctrl+S |
 | Save as | **SAVE AS** or Ctrl+Shift+S |
 | Open preset | **OPEN** or Ctrl+O |
 
 Opening a preset only changes the window. Nothing is sent to Bitwig until you press **F5**, so opening a file never changes a project by accident.
 
-The exceptions are program start and switching mode: when Masterbus UI starts, it sends the last used preset, and switching between COMPOSE and MASTER sends all slots.
+The exceptions are program start and switching mode: when Masterbus UI starts, it sends the last used preset, and switching between COMPOSE and MASTER sets every device the new mode remembers. Devices a mode has no memory of, such as one you have just added, are left as they are in Bitwig until you click them.
 
-Settings and presets are stored in `~/.config/masterbus-ui/`.
+A click directly on a device in Bitwig changes the lamp, but not what COMPOSE and MASTER remember. The next F5 or mode switch sets the device back.
+
+Settings and presets are stored in `~/.config/masterbus-ui/`. Display names are kept in `display-names.json` there and the window size in `window.json`, both shared by all presets.
 
 ## MIDI implementation
 
@@ -167,14 +177,14 @@ Settings and presets are stored in `~/.config/masterbus-ui/`.
 
 | Control | CC | Values |
 |---|---|---|
-| Slot 1–12 | 20–31 | 127 = on, 0 = off |
 | MATCH Tool on/off | 40 | 127 = on (MATCH on and mode MASTER), 0 = off |
 | MATCH LEVEL (Tool Gain) | 41 | 0–64, dB = CC × 72 / 128 − 36 (0 = −36 dB, 64 = 0 dB) |
-| Request the whole group state | 49 | any value; sent at start and on F5 |
+| Request the whole CHAIN and group state | 49 | any value; sent at start and on F5 |
 | Toggle solo of group 1–8 | 50–57 | any value |
 | Toggle mute of group 1–8 | 60–67 | any value |
+| Switch device 1–12 on or off | 80–91 | 127 = on, 0 = off (the script reads 64–127 as on) |
 
-Empty slots and groups that do not exist send nothing. CC 49–67 are read by the Masterbus UI Meter script, not by the Generic MIDI Keyboard, so they need no mapping.
+Empty places and groups that do not exist send nothing. CC 49–91 are read by the Masterbus UI Meter script, not by the Generic MIDI Keyboard, so they need no mapping.
 
 **From Bitwig to Masterbus UI** (Masterbus UI Meter script, MIDI channel 15):
 
@@ -186,10 +196,12 @@ Empty slots and groups that do not exist send nothing. CC 49–67 are read by th
 | Mute of group 1–8 | 60–67 | 127 = on, 0 = off |
 | Group 1–8 exists | 70–77 | 127 = yes, 0 = no |
 | Name of group 1–8 | SysEx | `F0 7D 4D 42 01 <group 0–7> <name> F7` |
+| Device 1–12 is on | 80–91 | 127 = on, 0 = off (also 0 for an empty place) |
+| Name of device 1–12 | SysEx | `F0 7D 4D 42 02 <device 0–11> <name> F7` |
 
-The group values and names are sent whenever something changes in Bitwig, and all of them again after CC 49.
+The group and device values and names are sent whenever something changes in Bitwig, and all of them again after CC 49.
 
-In the name message, `7D` is the manufacturer ID for non-commercial use, `4D 42` is "MB" and `01` means group name. SysEx data bytes are 7-bit, so each character of the name is sent as two bytes: the high and the low 7 bits of its Unicode code point. That covers å, ä, ö and other accented letters; characters above U+3FFF arrive as "?". Names are at most 32 characters, and an empty name means the group does not exist. The window shows the names in capitals, cut to fit above the buttons; hover over a name to see all of it.
+In the name messages, `7D` is the manufacturer ID for non-commercial use, `4D 42` is "MB", and `01` means group name and `02` device name. SysEx data bytes are 7-bit, so each character of the name is sent as two bytes: the high and the low 7 bits of its Unicode code point. That covers å, ä, ö and other accented letters; characters above U+3FFF arrive as "?". Names are at most 32 characters, and an empty name means the group or device does not exist. GROUPS shows the names in capitals, cut to fit above the buttons; hover over a name to see all of it.
 
 Both scales were checked in Bitwig: the Tool's Gain against what the Tool shows, and the peak values against Bitwig's K-20 meter with a steady tone.
 
@@ -198,8 +210,11 @@ Both scales were checked in Bitwig: the Tool's Gain against what the Tool shows,
 **Nothing responds at all.**
 Check that Masterbus UI printed `Connected ... to ...` in the terminal, that the Generic MIDI Keyboard controller uses Virtual Raw MIDI/1, and that the project's audio engine is active.
 
-**A slot does not respond.**
-Check that it has a name (empty slots are locked) and that the device's on/off button is mapped in this project.
+**CHAIN stays grey.**
+Check that the *Masterbus UI Meter* controller has Virtual Raw MIDI/3 as both input and output, and that it is version 1.2.0 (Settings → Controllers). Press F5 to ask for the chain again.
+
+**MATCH does not respond.**
+Check that the Tool's on/off button and Gain are mapped in this project, as in [step 3](#3-the-match-tool-in-the-control-room).
 
 **The meters don't move.**
 Check that the *Masterbus UI Meter* controller is added in Bitwig with Virtual Raw MIDI/3 as both input and output, and that Masterbus UI printed `Meter: connected ...`.
@@ -220,7 +235,9 @@ Note the difference between the two kinds of matching. Masterbus UI's MATCH comp
 
 ## Known limitations
 
-- **One-way control for the chain and MATCH.** Masterbus UI cannot read the slots, the Tool or its gain back from Bitwig. Whatever you change directly in Bitwig is overwritten the next time you press F5, switch mode or click that slot. GROUPS is the exception: it always shows Bitwig's state.
+- **One-way control for MATCH.** Masterbus UI cannot read the Tool or its gain back from Bitwig. Whatever you change on the Tool directly is overwritten the next time you press F5, switch mode or touch MATCH.
+- CHAIN shows only the first 12 devices at the top level of the master track. Devices inside containers are not shown on their own.
+- COMPOSE, MASTER and the display names follow the name and its number. If you remove the first of two EQ+, the second one becomes "EQ+" and takes over that memory and display name.
 - GROUPS shows only the first 8 top-level groups, and long names are cut to fit.
 - MATCH LEVEL moves in steps of 0.5625 dB, the resolution of one MIDI CC over the Tool's range.
 - The meters show the master track level.
